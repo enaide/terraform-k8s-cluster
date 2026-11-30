@@ -6,3 +6,7 @@ RUNBOOK-k8s-lab.md
 # Planes de Terraform guardados (pueden contener valores sensibles)
 tfplan
 *.tfplan
+
+# Copias de seguridad automáticas de draw.io
+*.drawio.bkp
+*.drawio.dtmp
