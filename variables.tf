@@ -63,9 +63,8 @@ variable "k8s_version" {
 }
 
 variable "pod_network_cidr" {
-  description = "CIDR para la red de pods (Calico requiere 10.244.0.0/16 ,validar si es cierto)"
+  description = "CIDR de la red de pods (kubeadm y Calico). Cualquier rango que no se solape con vpc_cidr_block"
   type        = string
-  # default     = "10.244.0.0/16"
 }
 
 variable "public_key_location" {
@@ -83,7 +82,7 @@ variable "private_key_location" {
 variable "image_name" {
   description = "imagen linux"
   type        = string
-  # default     = "al2023-ami-2023.*-kernel-6.18-x86_64"
+  # ejemplo: "al2023-ami-2023.*-kernel-6.1-x86_64"
 }
 variable "owner" {
   description = "numero | nombre del proovedor de la imagen linux"

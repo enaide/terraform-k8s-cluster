@@ -4,7 +4,7 @@
 
 <!-- TODO (logos): simple-icons 16.36.0 (la versión que usa shields.io) no incluye logos de AWS ni de Calico, por eso los badges de Instancias, Compra, Calico, VXLAN, Coordinación, AWS CLI e IAM van sin logo. Provider AWS y Backend usan el logo de Terraform porque son componentes de Terraform. Para añadir logos oficiales: ?logo=data:image/svg+xml;base64,<SVG_EN_BASE64>&logoColor=white -->
 
-![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A51.6-7B42BC?logo=terraform&logoColor=white)
+![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A51.10-7B42BC?logo=terraform&logoColor=white)
 ![Provider AWS](https://img.shields.io/badge/Provider_AWS-6.x-FF9900?logo=terraform&logoColor=white)
 ![Backend](https://img.shields.io/badge/Backend-S3_eu--south--2-FF9900?logo=terraform&logoColor=white)
 ![SO](https://img.shields.io/badge/SO-Amazon_Linux_2023-232F3E?logo=linux&logoColor=white)
@@ -139,15 +139,14 @@ flowchart TB
     CPS -. "SSM" .-> WKS
 ```
 
-<!-- TODO: añadir captura real de la consola de EC2 con los 3 nodos (docs/img/ no existe todavía) -->
-![Instancias EC2 del clúster en la consola de AWS](docs/img/ec2-instancias.png)
+<!-- TODO: añadir captura real de la consola de EC2 con los 3 nodos en docs/img/ec2-instancias.png (docs/img/ no existe todavía) -->
 
 ### Componentes (según los ficheros)
 
 | Capa | Configuración |
 |---|---|
-| IaC | Terraform `>= 1.6`, providers `aws ~> 6.0` y `null ~> 3.0` |
-| Estado | S3 `devops-myapp-bucket`, key `myapp/state.tfstate`, región `eu-south-2`, profile `dev` |
+| IaC | Terraform `>= 1.10`, providers `aws ~> 6.0` y `null ~> 3.0` |
+| Estado | S3 `devops-myapp-bucket`, key `myapp/state.tfstate`, región `eu-south-2`, profile `dev`, bloqueo con `use_lockfile = true` |
 | Provider AWS | `profile = var.aws_profile` y `region = var.aws_region` |
 | Red | VPC y subred pública (`var.*`), Internet Gateway y route table propia con `0.0.0.0/0` hacia el IGW |
 | Cómputo | Spot. `var.cp_instance_type` y `var.worker_instance_type` (default `c7i-flex.large`), IP pública en todos los nodos, disco raíz `gp3` de `var.root_volume_size` GB con `delete_on_termination = true`, IMDSv2 obligatorio con salto 2 |
@@ -176,11 +175,12 @@ terraform-bootcamp/
 ├── security_group_rules.tf     # reglas de entrada y salida
 ├── variables.tf                # variables de entrada
 ├── wait.tf                     # null_resource que valida el clúster
-├── iac-k8s.md                  # notas antiguas de uso (terraform init / apply)
-├── entry-script.sh             # ⚠️ de una etapa anterior; no lo usa el código raíz
-├── modules/webserver/          # ⚠️ de una etapa anterior; no lo usa el código raíz
 ├── docs/
-│   └── lab-k8s-mongodb-helm.md # guía del laboratorio MongoDB / Helm
+│   ├── lab-k8s-mongodb-helm.md         # guía del laboratorio MongoDB / Helm
+│   ├── arquitectura-infraestructura.drawio # diagramas de arquitectura (draw.io)
+│   ├── guia-estilos-diagramas.md       # reglas de estilo para los diagramas
+│   ├── paleta-estilos.drawio           # paleta de formas y colores de los diagramas
+│   └── notas-red-produccion.md         # qué cambiaría para simular una red de producción
 ├── k8s/
 │   ├── 01-nginx-deployment/nginx.yaml        # único manifiesto propio (Deployment de prueba)
 │   ├── aws-ebs-csi-driver/custom-values.yaml # driver EBS + StorageClass gp3
@@ -209,7 +209,7 @@ terraform-bootcamp/
 
 | Requisito | Versión | Estado |
 |---|---|---|
-| Terraform | `>= 1.6` | ✅ `required_version` en `providers.tf` |
+| Terraform | `>= 1.10` | ✅ `required_version` en `providers.tf` (lo exige `use_lockfile`) |
 | Provider `hashicorp/aws` | `~> 6.0` | ✅ `providers.tf` |
 | Provider `hashicorp/null` | `~> 3.0` | ✅ `providers.tf` |
 | Calico (Tigera operator) | `v3.28.0` | ✅ URL del manifiesto en `06-kubeadm-init.sh` |
@@ -274,10 +274,10 @@ El profile debe poder crear VPC, EC2, IAM, S3 y SSM, y leer y escribir el estado
    terraform apply tfplan
    ```
 
-   El `apply` no termina hasta que el clúster está validado. La espera máxima sin errores es de unos 25 minutos (ver [tiempos de espera](#tiempos-de-espera)). En la práctica, unos 10 minutos.
+   El `apply` no termina hasta que el clúster está validado. La espera máxima sin errores es de unos 28 minutos (ver [tiempos de espera](#tiempos-de-espera)). En la práctica, unos 10 minutos.
 
-   <!-- TODO: añadir captura real del output final del apply -->
-   ![terraform apply con el clúster validado](docs/img/terraform-apply-ok.png)
+   <!-- TODO: añadir captura real del output final del apply en docs/img/terraform-apply-ok.png -->
+
 
 5. Configura `kubectl` en tu máquina (convive con minikube; ver [Uso de kubectl](#uso-de-kubectl)).
 
@@ -286,8 +286,7 @@ El profile debe poder crear VPC, EC2, IAM, S3 y SSM, y leer y escribir el estado
    kubectl get nodes
    ```
 
-   <!-- TODO: añadir captura real de kubectl get nodes con 3 nodos Ready -->
-   ![kubectl get nodes con 3 nodos Ready](docs/img/kubectl-get-nodes.png)
+   <!-- TODO: añadir captura real de kubectl get nodes con 3 nodos Ready en docs/img/kubectl-get-nodes.png -->
 
 6. Destruye los recursos cuando termines, **en este orden**.
 
@@ -460,8 +459,6 @@ terraform plan -out=tfplan
 terraform apply tfplan
 ```
 
-`iac-k8s.md` usa `terraform apply -auto-approve`. Evítalo fuera de pruebas desechables.
-
 ### Tiempos de espera
 
 | Quién | Espera | Límite |
@@ -484,9 +481,12 @@ terraform fmt -check -recursive
 terraform validate
 terraform output
 terraform output -raw control_plane_public_ip
-terraform apply -replace='aws_instance.worker[0]'     # recrear un worker
-terraform apply -replace=aws_instance.control_plane   # recrear el control-plane (los workers nuevos rechazan el join viejo)
+terraform apply -replace='aws_instance.worker[0]'     # recrear un worker (si el clúster tiene más de 24 h, antes "Regenerar el join command")
 ```
+
+> **Recrear el control-plane:** usa `terraform destroy` + `terraform apply`, no `-replace=aws_instance.control_plane`. Los workers no se recrean con él (su `user_data` no depende del control-plane) y se quedarían unidos al clúster antiguo. Además, la cuota Spot no permite sustituir las 3 instancias a la vez.
+>
+> **Por qué el aviso de las 24 h:** el token que crea `kubeadm token create` caduca a las 24 h por defecto. Un worker nuevo con el `join-command` viejo de SSM no podría unirse.
 
 ```bash
 # En el control-plane (por SSH)
@@ -571,7 +571,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | Alta | NodePorts 30000–32767 abiertos a Internet: mongo-express (laboratorio) es accesible para cualquiera con la IP de un worker | `worker_nodeport` | Login obligatorio con contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: restringir el origen |
 | Media | Imágenes `bitnamilegacy` e ingress-nginx sin parches de seguridad | `k8s/mongodb`, `k8s/ingress-nginx` | Solo laboratorio temporal |
 | Media | Nodos en subred pública con IP pública | `instances.tf`, `main.tf` | Subred privada con NAT, o acceso solo por SSM |
-| Media | Backend sin `encrypt` ni locking (`use_lockfile`). Nombre genérico que puede compartirse con otro proyecto | `providers.tf` | Activar cifrado y locking; key específica del proyecto |
+| Media | Backend sin `encrypt` explícito (el bloqueo `use_lockfile` sí está activo). Nombre genérico que puede compartirse con otro proyecto | `providers.tf` | Activar cifrado; key específica del proyecto |
 | Media | Discos raíz sin `encrypted` explícito | `instances.tf` | `encrypted = true` en `root_block_device` |
 | Baja | `StrictHostKeyChecking=no` en `wait-for-cluster.sh` y `setup-kubeconfig.sh`, y `curl -k` en el healthz del worker | scripts | Aceptable en laboratorio (instancias nuevas en cada `apply`); endurecer para producción |
 | Baja | `.gitignore` no cubre `kubeconfig`, `*.pem`, `*.tfvars.json` ni `crash.log` | `.gitignore` | Ampliarlo. El kubeconfig contiene credenciales de administrador (`setup-kubeconfig.sh` lo guarda fuera del repo, en `~/.kube/`) |
@@ -582,15 +582,14 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | Prioridad | Limitación | Próximo paso |
 |---|---|---|
 | 1 | Un único control-plane Spot con etcd en el disco raíz y sin backup: una interrupción pierde el clúster | Control-plane On-Demand o varios CP, y backup de etcd |
-| 1 | La cuota Spot de la cuenta (8 vCPU) no permite sustituir las 3 instancias a la vez | Sustituir de una en una o hacer `destroy` + `apply` |
+| 1 | La cuota Spot de la cuenta (8 vCPU) no permite sustituir las 3 instancias a la vez | Sustituir los workers de uno en uno. Para el control-plane, `destroy` + `apply` (ver [Comandos útiles](#comandos-útiles)) |
 | 2 | Con 2 workers y anti-afinidad blanda, MongoDB coloca 2 réplicas en el mismo worker: si cae, el replica set pierde la mayoría | Un tercer worker y anti-afinidad estricta |
 | 2 | El bootstrap usa `set -euo pipefail` y no reintenta `aws s3 cp` | Añadir reintentos en `bootstrap.sh.tpl` |
 | 2 | `most_recent = true` en la AMI no es reproducible entre despliegues | Fijar la AMI o su patrón completo |
 | 2 | Reglas CP↔CP (etcd, kubelet, VXLAN, BGP) pensadas para HA, innecesarias con un solo control-plane | Mantener solo las necesarias o activar HA |
 | 3 | Cambiar un script en S3 no relanza las instancias, porque el `user_data` no cambia | Añadir un hash de los scripts al `user_data` o a un `triggers` |
-| 3 | `04-containerd.sh` hace `dnf update` completo en cada arranque. Sin pin de kubelet, kubeadm ni containerd. Calico fijo en `v3.28.0` mientras `k8s_version` es variable | Fijar versiones y contrastar la matriz de compatibilidad |
-| 3 | Comentario de `pod_network_cidr` en `variables.tf` (`10.244.0.0/16`) distinto del valor usado (`192.168.0.0/16` en `terraform.tfvars` y en el comentario de `06-kubeadm-init.sh`) | Unificar el comentario |
-| 3 | `entry-script.sh`, `modules/webserver/` e `iac-k8s.md` son de una etapa anterior y no los usa el código raíz | Eliminarlos o moverlos a un directorio de archivo |
+| 2 | `dev-k8s` y `eu-south-2` están fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region`, etiqueta `Project`) y en los defaults de `scripts/k8s-teardown.sh`. Si cambias `env_prefix` o `aws_region`, el barrido no encuentra los discos y siguen cobrando | Cambiarlos a mano junto con `terraform.tfvars` (aviso en la cabecera de ambos ficheros) o pasar `ENV_PREFIX` / `AWS_REGION` al script |
+| 3 | `04-containerd.sh` hace `dnf update` completo en cada nodo nuevo (el `user_data` solo corre en el primer arranque): nodos creados en momentos distintos pueden quedar con versiones distintas. Sin pin de kubelet, kubeadm ni containerd. Calico fijo en `v3.28.0` mientras `k8s_version` es variable | Fijar versiones y contrastar la matriz de compatibilidad |
 | 3 | Sin pipeline CI/CD ni validaciones automáticas (`validate`, `tflint`, `shellcheck`, análisis de seguridad) | Añadir un pipeline con `fmt`, `validate`, `tflint`, `shellcheck` y un escáner de IaC |
 
 ## Licencia

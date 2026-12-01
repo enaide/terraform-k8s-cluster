@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`) |
-| Requisito | [RUNBOOK-k8s-lab.md](../RUNBOOK-k8s-lab.md): Fases 0-2 completadas y `kubectl` apuntando a `dev-k8s` |
+| Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta en este orden:
 > `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only` (paso 8).
@@ -106,7 +106,9 @@ Estos cambios **ya están en el repositorio**. Aquí se explica qué hacen y có
 | `instances.tf` | `metadata_options` (IMDSv2 `required`, `http_put_response_hop_limit = 2`) en todas las instancias | Los pods del driver están a un salto de la máquina y necesitan el servicio de metadatos |
 | `variables.tf` / `terraform.tfvars` | `worker_instance_type = "c7i-flex.large"` (4 GB) | Con `t3.small` (2 GB) no caben con margen 3 MongoDB + ingress + driver. Validado con 4 GB: el worker más cargado pide 898 Mi y tiene 2656 Mi de límites (71 %) |
 
-> `terraform.tfvars` no está en git: si clonas el repo de nuevo, vuelve a poner `worker_instance_type = "c7i-flex.large"`.
+> `c7i-flex.large` ya es el valor por defecto de `worker_instance_type` en `variables.tf`: no hace falta ponerlo en `terraform.tfvars`.
+>
+> ⚠️ **Si cambias `env_prefix` o `aws_region`** en `terraform.tfvars`, cambia también `dev-k8s` y `eu-south-2` en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`) y pasa `ENV_PREFIX` / `AWS_REGION` a `scripts/k8s-teardown.sh`. Si no, el barrido del paso 8 no encuentra los discos y siguen cobrando.
 
 **1.1 · Planificar** (con el clúster destruido)
 ```bash
@@ -114,7 +116,7 @@ terraform plan -out=tfplan
 ```
 | Esperado | Si no |
 |---|---|
-| `Plan: 56 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado previo (runbook, Fase 0.2) |
+| `Plan: 56 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado de un despliegue anterior: `terraform destroy` y vuelve a planificar |
 
 **1.2 · Aplicar y conectar kubectl**
 ```bash
