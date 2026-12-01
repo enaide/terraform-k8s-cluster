@@ -104,7 +104,7 @@ Namespace: rounded=1;arcSize=3;whiteSpace=wrap;html=1;sketch=0;fillColor=none;st
 Avisos (versiones retiradas, imágenes sin parches) y fuentes van en un texto suelto **debajo de la nube AWS**, 11 px, empezando por ⚠️: `text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=11;fontColor=#232F3E;`
 
 ### Un diagrama por capa
-Cada página del `.drawio` cuenta **una capa**: «Infraestructura y red» (lo que crea Terraform) y «Laboratorio Kubernetes» (lo que se instala con Helm). No se mezclan pods dentro de las cajas de EC2. La nota al pie de cada página remite a la otra.
+Cada página del `.drawio` cuenta **una capa**: «Infraestructura y red» (lo que crea Terraform), «Laboratorio Kubernetes» (lo que se instala con Helm) y «Reglas internas (SG)» (qué puertos se abren entre nodos). No se mezclan pods dentro de las cajas de EC2. La nota al pie de cada página remite a las demás.
 
 ## 4. Grupos (cajas que contienen otras)
 
@@ -136,7 +136,7 @@ En el estilo AWS **no existe icono de Security Group** (comprobado en `Sidebar-A
 fillColor=#FCEDEC;strokeColor=#DD3522;dashed=0;fontStyle=0;fontColor=#DD3522;fontSize=12;html=1;whiteSpace=nowrap;align=left;spacingLeft=10;container=0;verticalAlign=top;spacingTop=2;
 ```
 
-- **Texto** (2 líneas): `SG · <nombre real>` (el `name` de Terraform; el rojo ya dice qué es) / en gris, los puertos abiertos a Internet (`Internet: 22 · 6443`). Las reglas internas entre nodos (kubelet, Calico, etcd…) **no se dibujan**: están en el código y saturarían el diagrama.
+- **Texto** (2 líneas): `SG · <nombre real>` (el `name` de Terraform; el rojo ya dice qué es) / en gris, los puertos abiertos a Internet (`Internet: 22 · 6443`). Las reglas internas entre nodos (kubelet, Calico, etcd…) **no se dibujan en esta página**: saturarían el diagrama. Van en su propia página (sección 4b).
 - **El tráfico de entrada termina en el borde de la caja SG**, no en el nodo ni en la subred. Así se ve que el SG está en medio del camino y decide qué pasa (como en los diagramas de VPC de la documentación de AWS: Internet gateway → NACL → Security group → instancia).
 - **Línea continua y fondo rojo suave** (aprobado el 2026-11-30, variante C). La línea discontinua queda reservada para las cajas de nodo y las flechas de permiso: cada estilo de línea significa una sola cosa. El fondo hace que la zona filtrada se vea de un vistazo, y las cajas de nodo blancas destacan dentro.
 - **Margen:** unos 15 px alrededor de las cajas de nodo, más el espacio de la cabecera.
@@ -153,6 +153,30 @@ El Internet Gateway es la **puerta** de la VPC: se dibuja **centrado sobre el bo
 - **Servicios regionales** (S3, SSM, EBS): dentro de la **región**, pero fuera de la VPC, a los lados.
 - **Servicios globales** (IAM): dentro de la **nube AWS**, pero **fuera de la región**, porque no pertenecen a ninguna. En el diagrama de referencia, los roles IAM ocupan una franja a la derecha, entre el borde de la región y el de la nube.
 - **Lo que no está en AWS** (tu PC): fuera de la nube. Las flechas que cruzan el borde de la nube son justo las que van de tu casa a AWS.
+
+## 4b. Página «Reglas internas (SG)»
+
+Muestra qué puertos se abren **entre nodos**. Aprobada el 2026-12-01.
+
+- **Misma colocación que la página 1:** el control-plane arriba y los workers abajo, uno al lado del otro, cada uno dentro de la caja roja de su SG. Solo aparecen la nube, la región, la VPC, la subred, los SG y los nodos. No aparecen IGW, S3, SSM ni IAM.
+- **Una flecha por dirección**, no una por regla: `workers → control-plane`, `control-plane → workers`, `worker ↔ worker` y `control-plane ↔ control-plane`.
+- **Entre SG distintos, la flecha va de caja SG a caja SG.** Así se ve que vale para cualquier nodo del grupo. Llega al tramo del borde que no tiene ningún nodo delante (en el grupo de workers, encima del hueco entre los dos), para que no parezca que va a un nodo concreto.
+- **Dentro del mismo SG, la flecha va de nodo a nodo y tiene dos puntas** (`startArrow=block;startFill=1;`), porque la regla vale en los dos sentidos.
+- **Etiqueta = lista de puertos.** Es la excepción a la regla de la sección 5: en esta página las flechas *son* las reglas. Primera línea en negrita con la dirección y después una línea por puerto: `<b>6443/tcp</b> · API Server`. Todo va en un `<div style="text-align:left">`. Si dos flechas van juntas, su etiqueta se aparta a un lado con `<mxPoint x="±85" y="0" as="offset"/>`.
+- **La cabecera del SG** dice la regla de salida (`Salida: todo → 0.0.0.0/0`) en vez de los puertos de Internet, que ya están en la página 1.
+
+### Elementos que hoy no existen o no se usan (gris)
+
+Una regla que existe en el código pero que hoy no usa nadie (por ejemplo, las de control-plane ↔ control-plane, pensadas para alta disponibilidad) se dibuja contra un **nodo fantasma**:
+
+```text
+Caja:    rounded=1;arcSize=6;whiteSpace=wrap;html=1;sketch=0;fillColor=#FFFFFF;strokeColor=#A0AAB4;dashed=1;verticalAlign=middle;fontColor=#5A6B7B;fontSize=12;
+Flecha:  estilo base + strokeColor=#A0AAB4;fontColor=#5A6B7B;
+```
+
+- La caja va sin iconos. Lleva el tipo en gris `#A0AAB4`, el nombre (`otro control-plane`) y, en gris, por qué no existe (`solo con HA · hoy no existe`).
+- La etiqueta de la flecha va en `#5A6B7B`.
+- El gris significa siempre "existe en el código pero hoy no se usa". No se usa para nada más.
 
 ## 5. Caja de nodo (una máquina con varios papeles)
 
