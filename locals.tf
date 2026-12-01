@@ -5,9 +5,10 @@
 locals {
   # ── Scripts de bootstrap renderizados (consumidos en s3_scripts.tf) ────────
   # Solo estos tres necesitan variables de Terraform, por eso pasan por
-  # templatefile(). Los otros cuatro scripts se suben tal cual con file().
-  # Se renderizan en `terraform plan`, en tu máquina; el nodo descarga de S3
-  # el texto ya resuelto.
+  # templatefile(). Los otros cinco (01-04 e init.sh) se suben tal cual con file().
+  # Se renderizan en tu máquina, no en el nodo: el nodo descarga de S3 el texto
+  # ya resuelto. 06-worker usa la IP del control-plane, así que en el primer
+  # despliegue se resuelve durante el apply, cuando esa IP ya existe.
   script_05_kubernetes = templatefile("${path.module}/scripts/common/05-kubernetes.sh", {
     k8s_version = var.k8s_version
   })
