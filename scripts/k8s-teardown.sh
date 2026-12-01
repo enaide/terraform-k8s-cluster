@@ -25,6 +25,8 @@
 # Variables opcionales (por defecto):
 #   K8S_CONTEXT (dev-k8s) · ENV_PREFIX (dev-k8s) · AWS_PROFILE (dev)
 #   AWS_REGION (eu-south-2) · PV_WAIT_SECONDS (300)
+#   ⚠️ ENV_PREFIX y AWS_REGION deben coincidir con terraform.tfvars y con
+#   k8s/aws-ebs-csi-driver/custom-values.yaml; si los cambiaste, pásalos.
 #
 # Código de salida: 0 si no queda nada; 1 si queda algo por limpiar.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -51,7 +53,7 @@ for arg in "$@"; do
   case "$arg" in
     --yes) ASSUME_YES=1 ;;
     --sweep-only) SWEEP_ONLY=1 ;;
-    -h | --help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "❌ Opción desconocida: $arg (usa --help)" >&2; exit 2 ;;
   esac
 done

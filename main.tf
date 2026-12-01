@@ -1,6 +1,6 @@
 provider "aws" {
   profile = var.aws_profile
-  region  = var.aws_region # además corrige el riesgo de región que vimos
+  region  = var.aws_region # región de despliegue
 }
 
 resource "aws_vpc" "k8s-vpc" {

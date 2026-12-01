@@ -3,11 +3,11 @@
 # FASE 06 (Control Plane): kubeadm init
 # IP privada para anuncio interno, IP pública en SAN del certificado.
 # Publica join command en SSM en cuanto el API Server está funcional.
-# CNI: Calico v3.28 con VXLAN cross-subnet (óptimo para AWS single-AZ)
+# CNI: Calico v3.28 con encapsulación VXLAN (siempre, entre todos los nodos)
 # ─────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-POD_CIDR="${pod_network_cidr}"     # debe ser 192.168.0.0/16 para Calico
+POD_CIDR="${pod_network_cidr}"     # cualquier rango que no se solape con la VPC
 ENV_PREFIX="${env_prefix}"
 REGION="${aws_region}"
 
