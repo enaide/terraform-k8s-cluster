@@ -3,13 +3,19 @@
 # FASE 06 (Control Plane): kubeadm init
 # IP privada para anuncio interno, IP pública en SAN del certificado.
 # Publica join command en SSM en cuanto el API Server está funcional.
-# CNI: Calico v3.28 con encapsulación VXLAN (siempre, entre todos los nodos)
+# CNI: Calico v3.33.1 con encapsulación VXLAN (siempre, entre todos los nodos)
 # ─────────────────────────────────────────────────────────────────
 set -euo pipefail
 
 POD_CIDR="${pod_network_cidr}"     # cualquier rango que no se solape con la VPC
 ENV_PREFIX="${env_prefix}"
 REGION="${aws_region}"
+
+# Calico v3.33 se prueba con Kubernetes 1.35-1.37 (docs.tigera.io, requisitos).
+# Se usa siempre como $CALICO_VERSION, sin llaves: con llaves, templatefile()
+# de Terraform intentaría sustituirla y fallaría.
+CALICO_VERSION="v3.33.1"
+CALICO_MANIFESTS="https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests"
 
 echo "[06-kubeadm-init] Iniciando..."
 
@@ -63,9 +69,19 @@ echo "[06-kubeadm-init] kubectl configurado para ec2-user"
 export KUBECONFIG=/etc/kubernetes/admin.conf
 
 # ── Instalar Calico CNI ────────────────────────────────────────────────────
-echo "[06-kubeadm-init] Instalando operador Tigera (Calico)..."
-kubectl create -f \
-  https://raw.githubusercontent.com/projectcalico/calico/v3.28.0/manifests/tigera-operator.yaml
+# Desde v3.33 las CRD van en un fichero aparte que se crea ANTES del operador.
+# v3_projectcalico_org.yaml es el de Kubernetes 1.36 o superior (para 1.34/1.35
+# existe v3_projectcalico_org-v1beta1.yaml). Por eso variables.tf solo admite
+# k8s_version v1.36 o v1.37. `create` y no `apply`: el fichero pesa ~3,5 MB y
+# superaría el límite de la anotación last-applied-configuration.
+echo "[06-kubeadm-init] Instalando CRD de Calico $CALICO_VERSION..."
+kubectl create -f "$CALICO_MANIFESTS/v3_projectcalico_org.yaml"
+kubectl wait --for=condition=Established --timeout=120s \
+  crd/installations.operator.tigera.io
+echo "[06-kubeadm-init] CRD de Calico registradas"
+
+echo "[06-kubeadm-init] Instalando operador Tigera (Calico $CALICO_VERSION)..."
+kubectl create -f "$CALICO_MANIFESTS/tigera-operator.yaml"
 
 echo "[06-kubeadm-init] Esperando a que tigera-operator esté disponible..."
 for i in $(seq 1 24); do

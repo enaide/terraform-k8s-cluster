@@ -9,6 +9,10 @@
 #     --version 4.15.1 -f k8s/ingress-nginx/custom-values.yaml
 #
 # ⚠️ Proyecto retirado en marzo de 2026: sin más parches. Solo laboratorio.
+# ⚠️ Probado oficialmente con Kubernetes 1.31-1.35; el clúster usa 1.36 (fuera
+#    de la matriz). Validado en el laboratorio el 2026-12-01 con Kubernetes
+#    v1.36.7, Calico v3.33.1 y kernel 6.12 (404 sin reglas y 200 con una regla
+#    Ingress, por los dos workers).
 #
 # Cómo se expone (sin balanceador de AWS: el clúster no tiene cloud provider):
 #   Internet → SG worker_nodeport (TCP 30000-32767, solo workers)

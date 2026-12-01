@@ -3,7 +3,8 @@
 | Campo | Valor |
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
-| Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`) |
+| Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). ⚠️ Los pasos 3 (EBS CSI) y 5-8 (MongoDB, mongo-express y destrucción) no se han repetido con ellas. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta en este orden:
@@ -311,7 +312,7 @@ kubectl get pv
 
 Valores: `k8s/ingress-nginx/custom-values.yaml`.
 
-> ⚠️ ingress-nginx **se retiró en marzo de 2026**: no habrá más parches de seguridad. Úsalo solo en este laboratorio temporal.
+> ⚠️ ingress-nginx **se retiró en marzo de 2026**: no habrá más parches de seguridad. Úsalo solo en este laboratorio temporal. Además, la 4.15.1 solo se probó oficialmente con Kubernetes 1.31–1.35. En este laboratorio funcionó con `v1.36.6` (2026-11-25) y, con las versiones actuales (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12), el 2026-12-01: pasos 4.1-4.3 y una regla Ingress real con `200` por los dos workers. Aun así, queda fuera de la matriz oficial.
 
 | Valor | Qué hace |
 |---|---|

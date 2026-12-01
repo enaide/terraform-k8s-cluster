@@ -57,9 +57,15 @@ variable "spot_max_price" {
 }
 
 variable "k8s_version" {
-  description = "Versión de Kubernetes a instalar (rama stable)"
+  description = "Rama de Kubernetes a instalar (pkgs.k8s.io stable). Validada: v1.36"
   type        = string
-  # default     = "v1.36"
+
+  # Calico v3.33 (06-kubeadm-init.sh) se prueba con 1.35-1.37, y el fichero de
+  # CRD que usa el script es el de Kubernetes 1.36 o superior.
+  validation {
+    condition     = contains(["v1.36", "v1.37"], var.k8s_version)
+    error_message = "k8s_version debe ser \"v1.36\" (validada) o \"v1.37\": son las ramas compatibles con Calico v3.33 y su fichero de CRD."
+  }
 }
 
 variable "pod_network_cidr" {
@@ -82,7 +88,7 @@ variable "private_key_location" {
 variable "image_name" {
   description = "imagen linux"
   type        = string
-  # ejemplo: "al2023-ami-2023.*-kernel-6.1-x86_64"
+  # ejemplo: "al2023-ami-2023.*-kernel-6.12-x86_64" (kernel LTS 6.12, validado)
 }
 variable "owner" {
   description = "numero | nombre del proovedor de la imagen linux"

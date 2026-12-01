@@ -7,14 +7,14 @@
 ![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A51.10-7B42BC?logo=terraform&logoColor=white)
 ![Provider AWS](https://img.shields.io/badge/Provider_AWS-6.x-FF9900?logo=terraform&logoColor=white)
 ![Backend](https://img.shields.io/badge/Backend-S3_eu--south--2-FF9900?logo=terraform&logoColor=white)
-![SO](https://img.shields.io/badge/SO-Amazon_Linux_2023-232F3E?logo=linux&logoColor=white)
+![SO](https://img.shields.io/badge/SO-Amazon_Linux_2023_%C2%B7_kernel_6.12-232F3E?logo=linux&logoColor=white)
 ![Instancias](https://img.shields.io/badge/Instancias-3_%C3%97_c7i--flex.large-FF9900)
-![Kubernetes](https://img.shields.io/badge/Kubernetes-kubeadm_stable-326CE5?logo=kubernetes&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.36_(kubeadm)-326CE5?logo=kubernetes&logoColor=white)
 ![Compra](https://img.shields.io/badge/Compra-Spot-FF9900)
-![Calico](https://img.shields.io/badge/Calico-v3.28.0-FB8C00)
+![Calico](https://img.shields.io/badge/Calico-v3.33.1-FB8C00)
 ![VXLAN](https://img.shields.io/badge/Encapsulaci%C3%B3n-VXLAN-1E88E5)
 ![Worker](https://img.shields.io/badge/Worker-2_nodos-326CE5?logo=kubernetes&logoColor=white)
-![Runtime](https://img.shields.io/badge/Runtime-containerd-575757?logo=containerd&logoColor=white)
+![Runtime](https://img.shields.io/badge/Runtime-containerd_2.3_LTS-575757?logo=containerd&logoColor=white)
 ![Bootstrap](https://img.shields.io/badge/Bootstrap-Bash_%2B_S3-4EAA25?logo=gnubash&logoColor=white)
 ![Coordinación](https://img.shields.io/badge/Coordinaci%C3%B3n-SSM_Parameter_Store-E7157B)
 ![AWS CLI local](https://img.shields.io/badge/AWS_CLI_local-profile_dev-232F3E)
@@ -29,16 +29,17 @@
 3. [Arquitectura](#arquitectura)
 4. [Estructura del repositorio](#estructura-del-repositorio)
 5. [Requisitos](#requisitos)
-6. [Inicio rápido](#inicio-rápido)
-7. [Laboratorio: MongoDB con Helm](#laboratorio-mongodb-con-helm)
-8. [Variables de entorno](#variables-de-entorno)
-9. [Endpoints / uso](#endpoints--uso)
-10. [Build y ejecución en producción](#build-y-ejecución-en-producción)
-11. [Comandos útiles](#comandos-útiles)
-12. [Resolución de problemas](#resolución-de-problemas)
-13. [Seguridad](#seguridad)
-14. [Limitaciones conocidas y próximos pasos](#limitaciones-conocidas-y-próximos-pasos)
-15. [Licencia](#licencia)
+6. [Versiones y compatibilidad](#versiones-y-compatibilidad)
+7. [Inicio rápido](#inicio-rápido)
+8. [Laboratorio: MongoDB con Helm](#laboratorio-mongodb-con-helm)
+9. [Variables de entorno](#variables-de-entorno)
+10. [Endpoints / uso](#endpoints--uso)
+11. [Build y ejecución en producción](#build-y-ejecución-en-producción)
+12. [Comandos útiles](#comandos-útiles)
+13. [Resolución de problemas](#resolución-de-problemas)
+14. [Seguridad](#seguridad)
+15. [Limitaciones conocidas y próximos pasos](#limitaciones-conocidas-y-próximos-pasos)
+16. [Licencia](#licencia)
 
 ## Guía rápida de lectura
 
@@ -55,7 +56,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | 7 | `wait.tf` y `scripts/wait-for-cluster.sh` | `apply` que no termina hasta que el clúster está sano |
 | 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/` y `scripts/k8s-teardown.sh` | Laboratorio guiado con Helm y destrucción de lo que Terraform no controla |
 
-> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real el 2026-11-25.
+> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el laboratorio completo el 2026-11-25 y el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
 
 ## Decisiones de ingeniería
 
@@ -77,7 +78,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | Ciclo de vida | `aws_ssm_parameter` con `ignore_changes = [value]` y bucket con `force_destroy = true` | `terraform destroy` limpia los parámetros que publican los nodos y el bucket. El `apply` no pisa los valores publicados |
 | Validación | `null_resource` ejecuta `wait-for-cluster.sh` (SSM, SSH y nodos Ready). El número de nodos esperado se calcula como `1 + length(aws_instance.worker)` | El `apply` solo termina bien con el clúster verificado y sin números duplicados |
 | Estado | Backend remoto en S3 | El estado no depende de un equipo local |
-| CNI | Calico v3.28.0 vía Tigera operator, encapsulación `VXLAN` y CIDR de pods por variable | Tráfico entre pods de distintos nodos validado (mongo-express en `worker-1` → MongoDB en `worker-2`) |
+| CNI | Calico v3.33.1 vía Tigera operator (CRD instaladas antes del operador), encapsulación `VXLAN` y CIDR de pods por variable. `k8s_version` solo admite las ramas que Calico prueba con ese fichero de CRD | Tráfico entre pods de distintos nodos validado con v3.33.1 (pod en `worker-1` → pod en `worker-2`, por IP y por DNS del Service) |
 | Fuera de Terraform | Las apps del laboratorio se instalan con Helm desde un `custom-values.yaml` versionado por chart, y `scripts/k8s-teardown.sh` destruye lo que Terraform no conoce (releases, PVC y discos EBS) | Valores sobrescritos trazables en git y cero recursos huérfanos |
 
 ## Arquitectura
@@ -150,10 +151,10 @@ flowchart TB
 | Provider AWS | `profile = var.aws_profile` y `region = var.aws_region` |
 | Red | VPC y subred pública (`var.*`), Internet Gateway y route table propia con `0.0.0.0/0` hacia el IGW |
 | Cómputo | Spot. `var.cp_instance_type` y `var.worker_instance_type` (default `c7i-flex.large`), IP pública en todos los nodos, disco raíz `gp3` de `var.root_volume_size` GB con `delete_on_termination = true`, IMDSv2 obligatorio con salto 2 |
-| SO | AMI más reciente que cumpla `var.image_name` y `var.owner` (en `terraform.tfvars`: `al2023-ami-2023.*-kernel-6.1-x86_64` / `amazon`) |
-| Kubernetes | kubeadm, kubelet y kubectl del repositorio `pkgs.k8s.io/core:/stable:/<k8s_version>/rpm/`, sin pin de parche (validado: `v1.36` → `v1.36.6`) |
-| Runtime | containerd desde `dnf`, versión sin fijar |
-| CNI | Calico v3.28.0 (Tigera operator) con `VXLAN`, `blockSize: 26`, `natOutgoing: Enabled` |
+| SO | AMI más reciente que cumpla `var.image_name` y `var.owner` (en `terraform.tfvars`: `al2023-ami-2023.*-kernel-6.12-x86_64` / `amazon`; validado: AL2023 `2023.12.20261127`, kernel `6.12.115`) |
+| Kubernetes | kubeadm, kubelet y kubectl del repositorio `pkgs.k8s.io/core:/stable:/<k8s_version>/rpm/`, sin pin de parche (validado: `v1.36` → `v1.36.7`) |
+| Runtime | containerd desde `dnf`, versión sin fijar (validado: `2.3.7`) |
+| CNI | Calico v3.33.1 (Tigera operator v1.44.1) con `VXLAN`, `blockSize: 26`, `natOutgoing: Enabled` |
 | Coordinación | SSM Parameter Store (`cp-ready`, `join-command`) |
 | Validación | `null_resource.wait_for_cluster` con `local-exec` |
 | Laboratorio | AWS EBS CSI driver 2.68.1, ingress-nginx 4.15.1, MongoDB (Bitnami) 16.5.45, mongo-express 7.0.0 (ver [Laboratorio](#laboratorio-mongodb-con-helm)) |
@@ -212,20 +213,39 @@ terraform-bootcamp/
 | Terraform | `>= 1.10` | ✅ `required_version` en `providers.tf` (lo exige `use_lockfile`) |
 | Provider `hashicorp/aws` | `~> 6.0` | ✅ `providers.tf` |
 | Provider `hashicorp/null` | `~> 3.0` | ✅ `providers.tf` |
-| Calico (Tigera operator) | `v3.28.0` | ✅ URL del manifiesto en `06-kubeadm-init.sh` |
-| Kubernetes | `var.k8s_version`, formato `v1.NN` | ✅ Validado con `v1.36` (instala `v1.36.6`). Sin default |
-| AMI | Amazon Linux 2023 x86_64 | ✅ Filtro por `var.image_name` / `var.owner` |
-| containerd | El que sirva `dnf` en AL2023 | ⚠️ Sin versión fijada |
+| Calico (Tigera operator) | `v3.33.1` | ✅ `CALICO_VERSION` en `06-kubeadm-init.sh` |
+| Kubernetes | `var.k8s_version`: `v1.36` o `v1.37` (lo comprueba un bloque `validation`) | ✅ Validado con `v1.36` (instala `v1.36.7`). ⚠️ `v1.37` admitida pero sin probar. Sin default |
+| AMI | Amazon Linux 2023 x86_64, kernel 6.12 | ✅ Filtro por `var.image_name` / `var.owner` |
+| containerd | El que sirva `dnf` en AL2023 | ⚠️ Sin versión fijada (validado `2.3.7`; para Kubernetes 1.36 se recomienda `2.2.0+` o `2.3.0+`) |
 | AWS CLI (local) | No especificada | La usan `wait-for-cluster.sh`, `k8s-teardown.sh` y el profile `dev` |
 | AWS CLI (nodos) | No especificada | `bootstrap.sh.tpl` asume que viene en la AMI |
-| `bash`, `ssh`, `kubectl` (local) | No especificada | `wait.tf` (`local-exec`), `setup-kubeconfig.sh` y `k8s-teardown.sh` |
-| Helm (local) | `v4.x` (validado `v4.3.1`) | Solo para el laboratorio |
+| `bash`, `ssh` (local) | No especificada | `wait.tf` (`local-exec`), `setup-kubeconfig.sh` y `k8s-teardown.sh` |
+| `kubectl` (local) | Una versión menor arriba o abajo del clúster: `1.35`–`1.37` (validado `v1.37.1`) | `setup-kubeconfig.sh`, `k8s-teardown.sh` y el laboratorio |
+| Helm (local) | `v4.x` (validado `v4.3.1`, que admite Kubernetes `1.34`–`1.37`) | Solo para el laboratorio |
 | Profile AWS `dev` | — | Lo usan el provider (`var.aws_profile`), el backend (fijo) y `wait.tf` |
 | Bucket de estado `devops-myapp-bucket` | Ya existente en `eu-south-2` | Terraform no lo crea |
 | Par de claves SSH | Rutas por `var.public_key_location` y `var.private_key_location` | Los defaults apuntan a una ruta personal; sustitúyelos |
 | Cuota Spot de la cuenta | ≥ 6 vCPU (la cuenta validada tiene **8**) | Código de cuota `L-34B43A08`. Ver [Resolución de problemas](#resolución-de-problemas) |
 
 El profile debe poder crear VPC, EC2, IAM, S3 y SSM, y leer y escribir el estado en el bucket del backend.
+
+## Versiones y compatibilidad
+
+Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con soporte y probadas oficialmente entre sí. Por eso Kubernetes va una versión menor por detrás de la última (1.37).
+
+| Componente | Versión en el proyecto | Qué dice la referencia oficial | Estado |
+|---|---|---|---|
+| Kubernetes | `v1.36` (instala `v1.36.7`) | Reciben parches las 3 últimas ramas: 1.37, 1.36 y 1.35 ([kubernetes.io](https://kubernetes.io/releases/)). ⚠️ Fin de soporte de 1.36 hacia junio de 2027, según rastreadores externos | ✅ |
+| containerd | `2.3.7` (de `dnf`, sin fijar) | Para Kubernetes 1.36 recomienda `2.3.0+` o `2.2.0+`. La rama 2.3 es LTS hasta el 2028-04-30 ([containerd.io](https://containerd.io/releases/)) | ✅ |
+| Calico | `v3.33.1` | Probado con Kubernetes 1.35, 1.36 y 1.37 ([docs.tigera.io](https://docs.tigera.io/calico/latest/getting-started/kubernetes/requirements)). La v3.28 anterior solo se probó con 1.27–1.30 | ✅ Validado el 2026-12-01 |
+| Kernel (AL2023) | `6.12` (validado `6.12.115`) | AL2023 mantiene los kernels 6.1, 6.12 y 6.18. Cada uno tiene 4 años de soporte: 2 completos y 2 de mantenimiento, en los que ya no se corrigen los fallos de seguridad leves ni medios ([AWS](https://docs.aws.amazon.com/linux/al2023/ug/kernel-lifecycle.html)). El 6.12 salió en abril de 2025. El 6.1 (marzo de 2023) ya está en mantenimiento (⚠️ fin deducido: hacia marzo de 2027) | ✅ Validado el 2026-12-01 |
+| Helm (local) | `v4.3.1` | Helm 4.3.x admite Kubernetes 1.34–1.37 ([helm.sh](https://helm.sh/docs/topics/version_skew/)) | ✅ |
+| `kubectl` (local) | `v1.37.1` | Se admite una versión menor arriba o abajo del API Server ([kubernetes.io](https://kubernetes.io/releases/version-skew-policy/)) | ✅ |
+| AWS EBS CSI driver | chart `2.68.1` (app `v1.68.1`) | Es la última versión. El driver es compatible con todas las versiones de Kubernetes que tienen soporte ([GitHub](https://github.com/kubernetes-sigs/aws-ebs-csi-driver)) | ✅ |
+| ingress-nginx | chart `4.15.1` (controlador `v1.15.1`) | Probado solo con Kubernetes 1.31–1.35. Repositorio archivado el 2026-03-24: sin más versiones ni parches ([GitHub](https://github.com/kubernetes/ingress-nginx)) | ⚠️ Fuera de la matriz oficial. Validado en el laboratorio con las versiones actuales el 2026-12-01 (`404` sin reglas y `200` con una regla Ingress, por los dos workers). Sustituirlo es un [próximo paso](#limitaciones-conocidas-y-próximos-pasos) |
+| MongoDB (Bitnami) / mongo-express | chart `16.5.45` / chart `7.0.0` | Imágenes `bitnamilegacy` congeladas, sin parches | ⚠️ Solo laboratorio. Sin matriz de compatibilidad revisada |
+
+> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). ⚠️ El EBS CSI driver, MongoDB y mongo-express no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
 
 ## Inicio rápido
 
@@ -251,10 +271,10 @@ El profile debe poder crear VPC, EC2, IAM, S3 y SSM, y leer y escribir el estado
    avail_zone           = "<zona-de-disponibilidad>"
    vpc_cidr_block       = "<cidr-vpc>"
    subnet_cidr_block    = "<cidr-subred>"
-   k8s_version          = "<v1.NN>"              # rama stable de pkgs.k8s.io
+   k8s_version          = "v1.36"                # "v1.36" (validada) o "v1.37"
    pod_network_cidr     = "<cidr-pods>"          # no debe solapar con vpc_cidr_block
    root_volume_size     = 12                     # GB; mínimo el snapshot de la AMI
-   image_name           = "al2023-ami-2023.*-kernel-6.1-x86_64"
+   image_name           = "al2023-ami-2023.*-kernel-6.12-x86_64"
    owner                = "amazon"
 
    # Opcionales (con default)
@@ -327,7 +347,7 @@ flowchart LR
 **Avisos:**
 
 - ⚠️ Desde agosto de 2025 Bitnami solo publica gratis imágenes **`bitnamilegacy`**, congeladas y sin parches de seguridad. El chart de MongoDB está fijado en **16.5.45**, la última versión cuyas imágenes de serie existen en `bitnamilegacy`. Solo para laboratorio.
-- ⚠️ **ingress-nginx se retiró en marzo de 2026** y mongo-express está descontinuado: solo para pruebas.
+- ⚠️ **ingress-nginx se retiró en marzo de 2026** y mongo-express está descontinuado: solo para pruebas. Además, ingress-nginx 4.15.1 solo se probó oficialmente hasta Kubernetes 1.35 (el clúster usa 1.36). Ver [Versiones y compatibilidad](#versiones-y-compatibilidad).
 - **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve `1` si queda algo.
 
 ## Variables de entorno
@@ -347,7 +367,7 @@ El repositorio no contiene `.env` ni ficheros de entorno. Hay tres niveles de va
 | `cp_instance_type` | No | `"c7i-flex.large"` | Tipo del control-plane (debe ser elegible para Free Tier en la cuenta) |
 | `worker_instance_type` | No | `"c7i-flex.large"` | Tipo de los workers (4 GB, necesario para el laboratorio) |
 | `root_volume_size` | Sí | — | Disco raíz en GB (mínimo el snapshot de la AMI) |
-| `k8s_version` | Sí | — | Rama del repositorio de Kubernetes (script 05) |
+| `k8s_version` | Sí | — | Rama del repositorio de Kubernetes (script 05). Solo `v1.36` o `v1.37` (`validation`) |
 | `pod_network_cidr` | Sí | — | `kubeadm init --pod-network-cidr` y CIDR del `Installation` de Calico |
 | `spot_max_price` | No | `"0.04"` | Precio máximo Spot en USD/hora **por instancia** |
 | `public_key_location` | No | `/home/<usuario>/.ssh/id_ed25519.pub` | Clave pública del `aws_key_pair` |
@@ -540,6 +560,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | `ERROR: K8S_VERSION está vacía` (fase 05) | `k8s_version` vacía | Defínela en `terraform.tfvars` |
 | `ERROR: repositorio kubernetes no disponible` (fase 05) | `k8s_version` no existe en `pkgs.k8s.io` o el nodo no tiene salida a Internet | Verifica el formato `v1.NN` y que la rama exista; revisa la salida del SG |
 | `ERROR: tigera-operator no disponible tras 6 minutos` | Sin acceso a `raw.githubusercontent.com` o el operador no arranca | `kubectl get pods -n tigera-operator` en el CP; revisa egress y recursos del nodo |
+| `terraform plan` falla con `k8s_version debe ser "v1.36" … o "v1.37"` | Rama de Kubernetes que Calico v3.33 no prueba con el fichero de CRD del script | Usa `v1.36` (validada) o `v1.37`. Para otra rama, cambia antes `CALICO_VERSION` y el fichero de CRD en `06-kubeadm-init.sh` |
 | Log del worker: `join-command obsoleto (apunta a '…', se espera '…')` | SSM conserva el join de un control-plane anterior (`ignore_changes`) | Normal tras sustituir el control-plane: el worker espera al nuevo (validado: 1 espera de 30 s) |
 | Worker: `ERROR: timeout — SSM solo tenía un join-command obsoleto` | El control-plane nuevo nunca publicó su join | Revisa `/var/log/k8s-init/` en el control-plane |
 | Worker: `No se pudo establecer conexión ... /healthz` | SG o CP caído | Revisa 6443 desde el SG worker y el estado del CP |
@@ -587,9 +608,10 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | 2 | El bootstrap usa `set -euo pipefail` y no reintenta `aws s3 cp` | Añadir reintentos en `bootstrap.sh.tpl` |
 | 2 | `most_recent = true` en la AMI no es reproducible entre despliegues | Fijar la AMI o su patrón completo |
 | 2 | Reglas CP↔CP (etcd, kubelet, VXLAN, BGP) pensadas para HA, innecesarias con un solo control-plane | Mantener solo las necesarias o activar HA |
-| 3 | Cambiar un script en S3 no relanza las instancias, porque el `user_data` no cambia | Añadir un hash de los scripts al `user_data` o a un `triggers` |
 | 2 | `dev-k8s` y `eu-south-2` están fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region`, etiqueta `Project`) y en los defaults de `scripts/k8s-teardown.sh`. Si cambias `env_prefix` o `aws_region`, el barrido no encuentra los discos y siguen cobrando | Cambiarlos a mano junto con `terraform.tfvars` (aviso en la cabecera de ambos ficheros) o pasar `ENV_PREFIX` / `AWS_REGION` al script |
-| 3 | `04-containerd.sh` hace `dnf update` completo en cada nodo nuevo (el `user_data` solo corre en el primer arranque): nodos creados en momentos distintos pueden quedar con versiones distintas. Sin pin de kubelet, kubeadm ni containerd. Calico fijo en `v3.28.0` mientras `k8s_version` es variable | Fijar versiones y contrastar la matriz de compatibilidad |
+| 2 | ingress-nginx está archivado (sin parches) y solo se probó oficialmente hasta Kubernetes 1.35 | Sustituirlo por un controlador mantenido y probarlo con el laboratorio completo |
+| 3 | Cambiar un script en S3 no relanza las instancias, porque el `user_data` no cambia | Añadir un hash de los scripts al `user_data` o a un `triggers` |
+| 3 | `04-containerd.sh` hace `dnf update` completo en cada nodo nuevo (el `user_data` solo corre en el primer arranque): nodos creados en momentos distintos pueden quedar con versiones distintas. Sin pin de parche de kubelet, kubeadm ni containerd (Calico sí está fijado en `v3.33.1`, y `k8s_version` está limitado a las ramas que Calico prueba) | Fijar versiones de parche si se necesita reproducibilidad exacta. Revisar la tabla [Versiones y compatibilidad](#versiones-y-compatibilidad) al cambiar cualquier versión |
 | 3 | Sin pipeline CI/CD ni validaciones automáticas (`validate`, `tflint`, `shellcheck`, análisis de seguridad) | Añadir un pipeline con `fmt`, `validate`, `tflint`, `shellcheck` y un escáner de IaC |
 
 ## Licencia
