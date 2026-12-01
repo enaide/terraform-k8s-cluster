@@ -38,7 +38,7 @@ flowchart LR
     SG --> NP["NodePort 30080<br/>en cualquier worker<br/>(kube-proxy)"]
     NP --> IC["Pod ingress-nginx"]
     IC -->|"regla Ingress<br/>host mongo-express.lab.local"| ME["Service + pod<br/>mongo-express"]
-    ME -->|"ClusterIP interno"| MH["Service headless<br/>mongodb-headless"]
+    ME -->|"DNS interno<br/>(sin IP de Service)"| MH["Service headless<br/>mongodb-headless"]
     MH --> M0["mongodb-0"]
     MH --> M1["mongodb-1"]
     MH --> M2["mongodb-2"]
@@ -576,7 +576,7 @@ kubectl config use-context minikube
 | Logs del driver con `context deadline exceeded` al leer metadatos | IMDS inaccesible desde el pod (salto 1) | Comprueba 1.3: debe salir `required · 2` |
 | `helm show` o `helm upgrade` con `no cached repo found … index.yaml` | Índice de un repositorio de Helm no descargado | `helm repo update` |
 | `ImagePullBackOff` en MongoDB | Imagen `bitnami/…` en vez de `bitnamilegacy/…`, o versión del chart distinta de 16.5.45 | Usa exactamente el comando 5.1 con `--version 16.5.45` y el `custom-values.yaml` del repo |
-| Error `Original containers have been substituted…` que **detiene** la instalación | Alguna imagen no es de `bitnamilegacy` | Revisa que las 5 imágenes del archivo de valores apunten a `bitnamilegacy` |
+| Error `Original containers have been substituted…` que **detiene** la instalación | Alguna imagen no es de `bitnamilegacy` | Revisa que las 6 entradas de imagen del archivo de valores apunten a `bitnamilegacy` |
 | Pods de MongoDB en `Pending` por `Insufficient memory` | Workers de 2 GB | `worker_instance_type = "c7i-flex.large"` (paso 1) |
 | `curl` a `:30080` sin respuesta | IP del control plane, o IP antigua | Usa `terraform output worker_public_ips` |
 | `404` en mongo-express | Falta la cabecera `Host` o la línea de `/etc/hosts` | 7.3 / 7.4 |
