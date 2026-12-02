@@ -351,7 +351,7 @@ flowchart LR
 
 - ⚠️ Desde agosto de 2025 Bitnami solo publica gratis imágenes **`bitnamilegacy`**, congeladas y sin parches de seguridad. El chart de MongoDB está fijado en **16.5.45**, la última versión cuyas imágenes de serie existen en `bitnamilegacy`. Solo para laboratorio.
 - ⚠️ **ingress-nginx se retiró en marzo de 2026** y mongo-express está descontinuado: solo para pruebas. Además, ingress-nginx 4.15.1 solo se probó oficialmente hasta Kubernetes 1.35 (el clúster usa 1.36). Ver [Versiones y compatibilidad](#versiones-y-compatibilidad).
-- **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve `1` si queda algo. `scripts/destroy.sh` lo ejecuta antes y después de `terraform destroy`, y no destruye si el primer paso falla.
+- **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve `1` si queda algo o si no pudo comprobarlo (un fallo al consultar no cuenta como «vacío»). `scripts/destroy.sh` lo ejecuta antes y después de `terraform destroy`, y no destruye si el primer paso falla.
 
 ## Variables de entorno
 

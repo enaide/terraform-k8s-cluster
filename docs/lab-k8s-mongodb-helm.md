@@ -545,7 +545,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 |---|---|
 | 1 · Kubernetes (si el clúster responde) | `helm uninstall` de mongo-express, mongodb e ingress-nginx. Borra el Deployment de prueba. **Borra los PVC** (`helm uninstall` no borra los de un StatefulSet). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces. Avisa si hay algún Service `LoadBalancer` |
 | 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los discos `available` y los snapshots (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
-| Resultado | Código `0` si no queda nada; `1` si queda algo |
+| Resultado | Código `0` si no queda nada; `1` si queda algo o no se pudo comprobar (fallo al consultar Kubernetes o AWS). Si no puede consultar los PVs, **no** desinstala el driver |
 
 | Esperado | Si no |
 |---|---|

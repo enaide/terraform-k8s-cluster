@@ -28,7 +28,8 @@
 #   ⚠️ ENV_PREFIX y AWS_REGION deben coincidir con terraform.tfvars y con
 #   k8s/aws-ebs-csi-driver/custom-values.yaml; si los cambiaste, pásalos.
 #
-# Código de salida: 0 si no queda nada; 1 si queda algo por limpiar.
+# Código de salida: 0 si no queda nada; 1 si queda algo por limpiar o no se
+# pudo comprobar.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -53,7 +54,7 @@ for arg in "$@"; do
   case "$arg" in
     --yes) ASSUME_YES=1 ;;
     --sweep-only) SWEEP_ONLY=1 ;;
-    -h | --help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "❌ Opción desconocida: $arg (usa --help)" >&2; exit 2 ;;
   esac
 done
@@ -79,6 +80,13 @@ done
 # PVs del driver EBS: "pv namespace/pvc reclaimPolicy" por línea
 ebs_pvs() {
   k get pv -o jsonpath="{range .items[?(@.spec.csi.driver==\"$CSI_DRIVER\")]}{.metadata.name}{\" \"}{.spec.claimRef.namespace}{\"/\"}{.spec.claimRef.name}{\" \"}{.spec.persistentVolumeReclaimPolicy}{\"\\n\"}{end}"
+}
+
+# Número de PVs de EBS. Si kubectl falla, devuelve error: un fallo NO es "0".
+count_ebs_pvs() {
+  local out
+  out=$(ebs_pvs) || return 1
+  grep -c . <<<"$out" || true
 }
 
 helm_uninstall() {
@@ -134,13 +142,15 @@ phase_kubernetes() {
   fi
 
   # 4. Esperar a que el driver borre los discos (necesita seguir instalado)
+  #    Si la consulta falla ("?"), se sigue esperando y se vuelve a preguntar.
   local waited=0 remaining
-  remaining=$(ebs_pvs | grep -c . || true)
-  while ((remaining > 0 && waited < PV_WAIT_SECONDS)); do
+  remaining=$(count_ebs_pvs) || remaining="?"
+  while [[ "$remaining" == "?" ]] || ((remaining > 0)); do
+    ((waited < PV_WAIT_SECONDS)) || break
     echo "  ⏳ PVs de EBS pendientes: $remaining (esperando ${waited}s/${PV_WAIT_SECONDS}s)"
     sleep 10
     waited=$((waited + 10))
-    remaining=$(ebs_pvs | grep -c . || true)
+    remaining=$(count_ebs_pvs) || remaining="?"
   done
 
   # PVs con reclaimPolicy Retain: el driver no borra su disco. Se elimina el
@@ -152,13 +162,19 @@ phase_kubernetes() {
       echo "  ⚠️  PV $pv (Retain) eliminado; su disco se borra en la fase 2"
     fi
   done < <(ebs_pvs)
-  remaining=$(ebs_pvs | grep -c . || true)
 
-  # 5. El driver se desinstala el último, solo si ya no quedan discos suyos
-  if ((remaining == 0)); then
+  # 5. El driver se desinstala el último, solo si ya no quedan discos suyos.
+  #    Si no se puede comprobar, NO se desinstala: sin él, los PVC que queden
+  #    ya no podrían borrar sus discos.
+  if ! remaining=$(count_ebs_pvs); then
+    K8S_INCOMPLETE=1
+    echo "  ❌ No se pudieron consultar los PVs de EBS: NO se desinstala el driver." >&2
+    echo "     Repite el script cuando el clúster responda." >&2
+  elif ((remaining == 0)); then
     echo "  ✅ Sin PVs de EBS"
     helm_uninstall "$CSI_NS" aws-ebs-csi-driver
   else
+    K8S_INCOMPLETE=1
     echo "  ❌ Quedan $remaining PVs de EBS: NO se desinstala el driver." >&2
     ebs_pvs | sed 's/^/     - /' >&2
   fi
@@ -230,6 +246,10 @@ echo "════════════════════════�
 echo "  Limpieza fuera de Terraform — $ENV_PREFIX"
 echo "════════════════════════════════════════"
 
+# Se pone a 1 si la fase de Kubernetes no pudo terminar (PVs pendientes o sin
+# poder consultarlos): el script acaba entonces con código 1 aunque AWS esté limpio.
+K8S_INCOMPLETE=0
+
 if ((SWEEP_ONLY)); then
   echo "▶ Fase 1/2 — omitida (--sweep-only)"
 else
@@ -238,12 +258,27 @@ fi
 echo
 phase_aws
 
-# Comprobación final (deleted / deleting ya no cuentan)
-left_vols=$(list_volumes | awk '$2 != "deleted" && $2 != "deleting"' | grep -c . || true)
-left_snaps=$(list_snapshots | grep -c . || true)
+# Comprobación final (deleted / deleting ya no cuentan). Si la consulta a AWS
+# falla, no se puede afirmar que no queda nada: código 1.
+final_check_failed() {
+  echo
+  echo "════════════════════════════════════════"
+  echo "  ❌ No se pudo consultar AWS para la comprobación final: repite el script"
+  echo "════════════════════════════════════════"
+  exit 1
+}
+vols_out=$(list_volumes) || final_check_failed
+snaps_out=$(list_snapshots) || final_check_failed
+left_vols=$(awk '$2 != "deleted" && $2 != "deleting"' <<<"$vols_out" | grep -c . || true)
+left_snaps=$(grep -c . <<<"$snaps_out" || true)
 echo
 echo "════════════════════════════════════════"
 if ((left_vols == 0 && left_snaps == 0)); then
+  if ((K8S_INCOMPLETE)); then
+    echo "  ❌ AWS sin discos del driver, pero la fase de Kubernetes quedó incompleta (ver arriba)"
+    echo "════════════════════════════════════════"
+    exit 1
+  fi
   echo "  ✅ Nada pendiente en AWS fuera de Terraform"
   echo "════════════════════════════════════════"
   exit 0
