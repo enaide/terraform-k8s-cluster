@@ -29,7 +29,8 @@
 #   k8s/aws-ebs-csi-driver/custom-values.yaml; si los cambiaste, pásalos.
 #
 # Código de salida: 0 si no queda nada; 1 si queda algo por limpiar o no se
-# pudo comprobar.
+# pudo comprobar. Si una orden falla antes de terminar (kubectl, helm o aws),
+# el script se corta con el código de esa orden y avisa con ❌.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -54,7 +55,7 @@ for arg in "$@"; do
   case "$arg" in
     --yes) ASSUME_YES=1 ;;
     --sweep-only) SWEEP_ONLY=1 ;;
-    -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,34p' "$0"; exit 0 ;;
     *) echo "❌ Opción desconocida: $arg (usa --help)" >&2; exit 2 ;;
   esac
 done
@@ -242,6 +243,27 @@ phase_aws() {
 
 # ── Ejecución ────────────────────────────────────────────────────────────────
 
+# Aviso si el script se corta antes del resumen final (set -e, Ctrl+C...).
+# FINISHED=1 marca que el propio script ya ha dado su resultado. Se mantiene
+# el código de salida de la orden que falló.
+FINISHED=0
+on_exit() {
+  local rc=$?
+  if ((rc != 0 && ! FINISHED)); then
+    echo >&2
+    echo "════════════════════════════════════════" >&2
+    echo "  ❌ El script se cortó antes de terminar (código $rc)." >&2
+    echo "     Lee el error de arriba, corrígelo y repite el script." >&2
+    echo "     No se puede afirmar que no quede nada en AWS." >&2
+    echo "════════════════════════════════════════" >&2
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+# Ctrl+C y kill: sin esto bash muere por la señal sin pasar por on_exit.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 echo "════════════════════════════════════════"
 echo "  Limpieza fuera de Terraform — $ENV_PREFIX"
 echo "════════════════════════════════════════"
@@ -261,6 +283,7 @@ phase_aws
 # Comprobación final (deleted / deleting ya no cuentan). Si la consulta a AWS
 # falla, no se puede afirmar que no queda nada: código 1.
 final_check_failed() {
+  FINISHED=1
   echo
   echo "════════════════════════════════════════"
   echo "  ❌ No se pudo consultar AWS para la comprobación final: repite el script"
@@ -269,6 +292,7 @@ final_check_failed() {
 }
 vols_out=$(list_volumes) || final_check_failed
 snaps_out=$(list_snapshots) || final_check_failed
+FINISHED=1
 left_vols=$(awk '$2 != "deleted" && $2 != "deleting"' <<<"$vols_out" | grep -c . || true)
 left_snaps=$(grep -c . <<<"$snaps_out" || true)
 echo
