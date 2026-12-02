@@ -30,7 +30,8 @@
 #
 # Código de salida: 0 si no queda nada; 1 si queda algo por limpiar o no se
 # pudo comprobar. Si una orden falla antes de terminar (kubectl, helm o aws),
-# el script se corta con el código de esa orden y avisa con ❌.
+# el script se corta con el código de esa orden y avisa con ❌. Con Ctrl+C
+# también avisa y termina por la señal (130 en la terminal).
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -55,7 +56,7 @@ for arg in "$@"; do
   case "$arg" in
     --yes) ASSUME_YES=1 ;;
     --sweep-only) SWEEP_ONLY=1 ;;
-    -h | --help) sed -n '2,34p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,35p' "$0"; exit 0 ;;
     *) echo "❌ Opción desconocida: $arg (usa --help)" >&2; exit 2 ;;
   esac
 done
@@ -247,22 +248,31 @@ phase_aws() {
 # FINISHED=1 marca que el propio script ya ha dado su resultado. Se mantiene
 # el código de salida de la orden que falló.
 FINISHED=0
+abort_message() {
+  echo >&2
+  echo "════════════════════════════════════════" >&2
+  echo "  ❌ El script se cortó antes de terminar ($1)." >&2
+  echo "     Lee el error de arriba, corrígelo y repite el script." >&2
+  echo "     No se puede afirmar que no quede nada en AWS." >&2
+  echo "════════════════════════════════════════" >&2
+}
 on_exit() {
   local rc=$?
-  if ((rc != 0 && ! FINISHED)); then
-    echo >&2
-    echo "════════════════════════════════════════" >&2
-    echo "  ❌ El script se cortó antes de terminar (código $rc)." >&2
-    echo "     Lee el error de arriba, corrígelo y repite el script." >&2
-    echo "     No se puede afirmar que no quede nada en AWS." >&2
-    echo "════════════════════════════════════════" >&2
-  fi
+  ((rc != 0 && ! FINISHED)) && abort_message "código $rc"
   exit "$rc"
 }
+# Ctrl+C y kill: se avisa y se vuelve a enviar la misma señal para morir por
+# ella. Así quien lo llamó (destroy.sh) también se para, en vez de seguir
+# como si fuera un error normal.
+on_signal() {
+  FINISHED=1
+  abort_message "señal $1"
+  trap - "$1" EXIT
+  kill -s "$1" "$$"
+}
 trap on_exit EXIT
-# Ctrl+C y kill: sin esto bash muere por la señal sin pasar por on_exit.
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
 
 echo "════════════════════════════════════════"
 echo "  Limpieza fuera de Terraform — $ENV_PREFIX"
