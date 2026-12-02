@@ -214,7 +214,9 @@ phase_aws() {
   if [[ -z "$vols" ]]; then
     echo "  ✅ Ningún disco EBS del driver"
   else
-    while read -r id state size; do
+    # La lista entra por el fd 4: la entrada (fd 0) sigue siendo la terminal
+    # y confirm puede preguntar.
+    while read -r id state size <&4; do
       if [[ "$state" == "available" ]]; then
         echo "  · Disco huérfano $id (${size} GiB, $state)"
         if confirm "¿Borrar $id?"; then
@@ -225,20 +227,20 @@ phase_aws() {
         echo "  ⚠️  Disco $id (${size} GiB) en estado '$state': sigue en uso."
         echo "     Repite el script con el clúster vivo (fase 1) o espera a que se libere."
       fi
-    done <<<"$vols"
+    done 4<<<"$vols"
   fi
 
   snaps=$(list_snapshots)
   if [[ -z "$snaps" ]]; then
     echo "  ✅ Ningún snapshot del driver"
   else
-    while read -r id state; do
+    while read -r id state <&4; do
       echo "  · Snapshot $id ($state)"
       if confirm "¿Borrar $id?"; then
         aws ec2 delete-snapshot --snapshot-id "$id"
         echo "  ✅ $id borrado"
       fi
-    done <<<"$snaps"
+    done 4<<<"$snaps"
   fi
 }
 
