@@ -54,7 +54,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | 5 | `locals.tf` y `s3_scripts.tf` | Distribución de scripts: `file()` frente a `templatefile()` y `etag` |
 | 6 | `security_group_rules.tf` | Reglas por rol, con referencias entre Security Groups |
 | 7 | `wait.tf` y `scripts/wait-for-cluster.sh` | `apply` que no termina hasta que el clúster está sano |
-| 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/` y `scripts/k8s-teardown.sh` | Laboratorio guiado con Helm y destrucción de lo que Terraform no controla |
+| 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/`, `scripts/k8s-teardown.sh` y `scripts/destroy.sh` | Laboratorio guiado con Helm y destrucción encadenada, con controles entre pasos, de lo que Terraform no controla |
 
 > **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el laboratorio completo el 2026-11-25 y el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
 
@@ -79,7 +79,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | Validación | `null_resource` ejecuta `wait-for-cluster.sh` (SSM, SSH y nodos Ready). El número de nodos esperado se calcula como `1 + length(aws_instance.worker)` | El `apply` solo termina bien con el clúster verificado y sin números duplicados |
 | Estado | Backend remoto en S3 | El estado no depende de un equipo local |
 | CNI | Calico v3.33.1 vía Tigera operator (CRD instaladas antes del operador), encapsulación `VXLAN` y CIDR de pods por variable. `k8s_version` solo admite las ramas que Calico prueba con ese fichero de CRD | Tráfico entre pods de distintos nodos validado con v3.33.1 (pod en `worker-1` → pod en `worker-2`, por IP y por DNS del Service) |
-| Fuera de Terraform | Las apps del laboratorio se instalan con Helm desde un `custom-values.yaml` versionado por chart, y `scripts/k8s-teardown.sh` destruye lo que Terraform no conoce (releases, PVC y discos EBS) | Valores sobrescritos trazables en git y cero recursos huérfanos |
+| Fuera de Terraform | Las apps del laboratorio se instalan con Helm desde un `custom-values.yaml` versionado por chart, y `scripts/k8s-teardown.sh` destruye lo que Terraform no conoce (releases, PVC y discos EBS). `scripts/destroy.sh` lo encadena con `terraform destroy` y el barrido final, y solo avanza si el paso anterior salió bien | Valores sobrescritos trazables en git y cero recursos huérfanos |
 
 ## Arquitectura
 
@@ -194,6 +194,7 @@ terraform-bootcamp/
     ├── wait-for-cluster.sh     # validación desde la máquina local (SSM, SSH, nodos Ready)
     ├── setup-kubeconfig.sh     # kubectl local: KUBECONFIG combinado con minikube
     ├── k8s-teardown.sh         # destruye lo que Terraform no controla (Helm, PVC, EBS)
+    ├── destroy.sh              # destrucción completa: teardown → terraform destroy → barrido → limpieza local
     ├── common/
     │   ├── 01-swap.sh
     │   ├── 02-kernel-modules.sh
@@ -217,10 +218,10 @@ terraform-bootcamp/
 | Kubernetes | `var.k8s_version`: `v1.36` o `v1.37` (lo comprueba un bloque `validation`) | ✅ Validado con `v1.36` (instala `v1.36.7`). ⚠️ `v1.37` admitida pero sin probar. Sin default |
 | AMI | Amazon Linux 2023 x86_64, kernel 6.12 | ✅ Filtro por `var.image_name` / `var.owner` |
 | containerd | El que sirva `dnf` en AL2023 | ⚠️ Sin versión fijada (validado `2.3.7`; para Kubernetes 1.36 se recomienda `2.2.0+` o `2.3.0+`) |
-| AWS CLI (local) | No especificada | La usan `wait-for-cluster.sh`, `k8s-teardown.sh` y el profile `dev` |
+| AWS CLI (local) | No especificada | La usan `wait-for-cluster.sh`, `k8s-teardown.sh`, `destroy.sh` y el profile `dev` |
 | AWS CLI (nodos) | No especificada | `bootstrap.sh.tpl` asume que viene en la AMI |
-| `bash`, `ssh` (local) | No especificada | `wait.tf` (`local-exec`), `setup-kubeconfig.sh` y `k8s-teardown.sh` |
-| `kubectl` (local) | Una versión menor arriba o abajo del clúster: `1.35`–`1.37` (validado `v1.37.1`) | `setup-kubeconfig.sh`, `k8s-teardown.sh` y el laboratorio |
+| `bash`, `ssh` (local) | No especificada | `wait.tf` (`local-exec`), `setup-kubeconfig.sh`, `k8s-teardown.sh` y `destroy.sh` |
+| `kubectl` (local) | Una versión menor arriba o abajo del clúster: `1.35`–`1.37` (validado `v1.37.1`) | `setup-kubeconfig.sh`, `k8s-teardown.sh`, `destroy.sh` y el laboratorio |
 | Helm (local) | `v4.x` (validado `v4.3.1`, que admite Kubernetes `1.34`–`1.37`) | Solo para el laboratorio |
 | Profile AWS `dev` | — | Lo usan el provider (`var.aws_profile`), el backend (fijo) y `wait.tf` |
 | Bucket de estado `devops-myapp-bucket` | Ya existente en `eu-south-2` | Terraform no lo crea |
@@ -308,13 +309,15 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 
    <!-- TODO: añadir captura real de kubectl get nodes con 3 nodos Ready en docs/img/kubectl-get-nodes.png -->
 
-6. Destruye los recursos cuando termines, **en este orden**.
+6. Destruye los recursos cuando termines.
 
    ```bash
-   scripts/k8s-teardown.sh              # releases de Helm, PVC y discos EBS (fuera de Terraform)
-   terraform destroy                    # esperado: Resources: 56 destroyed
-   scripts/k8s-teardown.sh --sweep-only # barrido final de discos huérfanos en AWS
+   scripts/destroy.sh          # pide confirmación; con --yes no pregunta
    ```
+
+   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 56 destroyed`) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
+
+   Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias y el barrido borra los discos huérfanos.
 
    El bucket de estado del backend no lo gestiona este proyecto y no se elimina.
 
@@ -331,7 +334,7 @@ Guía completa paso a paso, con las salidas reales: **[docs/lab-k8s-mongodb-helm
 | 3 | Ingress expuesto por NodePort fijo 30080/30443 (sin balanceador) | `k8s/ingress-nginx/custom-values.yaml` (chart 4.15.1) |
 | 4 | MongoDB como StatefulSet de 3 réplicas (replica set `rs0`), un PVC de 1 GiB por réplica, *failover* y persistencia | `k8s/mongodb/custom-values.yaml` (chart 16.5.45) |
 | 5 | mongo-express detrás del Ingress, con login obligatorio | `k8s/mongo-express/custom-values.yaml` (chart 7.0.0) |
-| 6 | Destrucción sin huérfanos | `scripts/k8s-teardown.sh` |
+| 6 | Destrucción sin huérfanos | `scripts/destroy.sh` (usa `scripts/k8s-teardown.sh`) |
 
 Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas**: MongoDB genera la suya en un Secret y mongo-express la recibe con `--set`.
 
@@ -348,7 +351,7 @@ flowchart LR
 
 - ⚠️ Desde agosto de 2025 Bitnami solo publica gratis imágenes **`bitnamilegacy`**, congeladas y sin parches de seguridad. El chart de MongoDB está fijado en **16.5.45**, la última versión cuyas imágenes de serie existen en `bitnamilegacy`. Solo para laboratorio.
 - ⚠️ **ingress-nginx se retiró en marzo de 2026** y mongo-express está descontinuado: solo para pruebas. Además, ingress-nginx 4.15.1 solo se probó oficialmente hasta Kubernetes 1.35 (el clúster usa 1.36). Ver [Versiones y compatibilidad](#versiones-y-compatibilidad).
-- **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve `1` si queda algo.
+- **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve `1` si queda algo. `scripts/destroy.sh` lo ejecuta antes y después de `terraform destroy`, y no destruye si el primer paso falla.
 
 ## Variables de entorno
 
@@ -404,7 +407,7 @@ Entradas de `wait-for-cluster.sh` (las pasa `wait.tf` como variables de entorno)
 | `SSH_KEY` / `SSH_USER` | No | `$HOME/.ssh/id_ed25519` / `ec2-user` |
 | `SSM_RETRIES`/`SSM_INTERVAL`, `SSH_RETRIES`/`SSH_INTERVAL`, `NODES_RETRIES`/`NODES_INTERVAL` | No | `40/30`, `20/10`, `30/10` |
 
-Variables opcionales de `setup-kubeconfig.sh`: `K8S_CONTEXT` (`dev-k8s`), `SSH_KEY`, `SSH_USER`, `RC_FILE` (`~/.zshrc`), `NO_PERSIST`, `TF_DIR`. De `k8s-teardown.sh`: `K8S_CONTEXT`, `ENV_PREFIX` (`dev-k8s`), `AWS_PROFILE` (`dev`), `AWS_REGION` (`eu-south-2`), `PV_WAIT_SECONDS` (`300`) y las opciones `--yes` y `--sweep-only`.
+Variables opcionales de `setup-kubeconfig.sh`: `K8S_CONTEXT` (`dev-k8s`), `SSH_KEY`, `SSH_USER`, `RC_FILE` (`~/.zshrc`), `NO_PERSIST`, `TF_DIR`. De `k8s-teardown.sh`: `K8S_CONTEXT`, `ENV_PREFIX` (`dev-k8s`), `AWS_PROFILE` (`dev`), `AWS_REGION` (`eu-south-2`), `PV_WAIT_SECONDS` (`300`) y las opciones `--yes` y `--sweep-only`. De `destroy.sh`: `K8S_CONTEXT` (`dev-k8s`), `AWS_PROFILE` (`dev`) y la opción `--yes`. El prefijo y la región no se pasan: los lee de `custom-values.yaml` y los compara con `terraform.tfvars`.
 
 ## Endpoints / uso
 
@@ -544,7 +547,10 @@ bash scripts/wait-for-cluster.sh
 ```
 
 ```bash
-# Discos y snapshots del EBS CSI driver que queden en AWS
+# Destrucción completa con controles entre pasos
+scripts/destroy.sh
+
+# Solo el barrido: discos y snapshots del EBS CSI driver que queden en AWS
 scripts/k8s-teardown.sh --sweep-only
 ```
 
@@ -608,7 +614,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | 2 | El bootstrap usa `set -euo pipefail` y no reintenta `aws s3 cp` | Añadir reintentos en `bootstrap.sh.tpl` |
 | 2 | `most_recent = true` en la AMI no es reproducible entre despliegues | Fijar la AMI o su patrón completo |
 | 2 | Reglas CP↔CP (etcd, kubelet, VXLAN, BGP) pensadas para HA, innecesarias con un solo control-plane | Mantener solo las necesarias o activar HA |
-| 2 | `dev-k8s` y `eu-south-2` están fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region`, etiqueta `Project`) y en los defaults de `scripts/k8s-teardown.sh`. Si cambias `env_prefix` o `aws_region`, el barrido no encuentra los discos y siguen cobrando | Cambiarlos a mano junto con `terraform.tfvars` (aviso en la cabecera de ambos ficheros) o pasar `ENV_PREFIX` / `AWS_REGION` al script |
+| 2 | `dev-k8s` y `eu-south-2` están fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region`, etiqueta `Project`) y en los defaults de `scripts/k8s-teardown.sh`. Si cambias `env_prefix` o `aws_region`, el barrido no encuentra los discos y siguen cobrando. `scripts/destroy.sh` lo detecta y se para antes de destruir; `k8s-teardown.sh` suelto no | Cambiarlos a mano junto con `terraform.tfvars` (aviso en la cabecera de ambos ficheros) o pasar `ENV_PREFIX` / `AWS_REGION` al script. A futuro: una sola fuente de los valores |
 | 2 | ingress-nginx está archivado (sin parches) y solo se probó oficialmente hasta Kubernetes 1.35 | Sustituirlo por un controlador mantenido y probarlo con el laboratorio completo |
 | 3 | Cambiar un script en S3 no relanza las instancias, porque el `user_data` no cambia | Añadir un hash de los scripts al `user_data` o a un `triggers` |
 | 3 | `04-containerd.sh` hace `dnf update` completo en cada nodo nuevo (el `user_data` solo corre en el primer arranque): nodos creados en momentos distintos pueden quedar con versiones distintas. Sin pin de parche de kubelet, kubeadm ni containerd (Calico sí está fijado en `v3.33.1`, y `k8s_version` está limitado a las ramas que Calico prueba) | Fijar versiones de parche si se necesita reproducibilidad exacta. Revisar la tabla [Versiones y compatibilidad](#versiones-y-compatibilidad) al cambiar cualquier versión |
