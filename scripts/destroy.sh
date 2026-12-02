@@ -199,7 +199,10 @@ if ((STATE_COUNT > 0)); then
     stop "④ 5.3 terraform destroy" "terraform destroy falló o se canceló. Repite este script."
   fi
 
-  LEFT=$(tf state list | grep -c . || true)
+  # Si no se puede leer el estado, parar: un fallo no equivale a "vacío".
+  STATE_AFTER=$(tf state list) ||
+    stop "④ 5.3 Verificación" "No se pudo leer el estado de Terraform tras el destroy (credenciales o backend). Repite este script."
+  LEFT=$(grep -c . <<<"$STATE_AFTER" || true)
   ((LEFT == 0)) || stop "④ 5.3 Verificación" "Quedan $LEFT recursos en el estado de Terraform (terraform state list)"
   record "✅" "④ 5.3 terraform destroy (estado vacío)"
 fi
