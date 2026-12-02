@@ -534,9 +534,9 @@ Sin `--yes` pide confirmación en `terraform destroy` y antes de borrar cada dis
 |---|---|---|
 | ① Configuración | Lee la etiqueta `Project` y la `region` de `k8s/aws-ebs-csi-driver/custom-values.yaml` (son las que llevan los discos) y las compara con `env_prefix` y `aws_region` de `terraform.tfvars` | No coinciden (el barrido buscaría otra etiqueta y los discos seguirían cobrando) o no puede leer alguno de los dos ficheros |
 | ② Acceso | Si Terraform tiene el control plane, comprueba que el contexto `dev-k8s` apunta a `https://<control_plane_public_ip>:6443` y responde. Con el estado vacío salta ③ y el `destroy`, y pasa a comprobar las instancias (④) | `kubectl` apunta a una IP antigua o no responde: el paso ③ no podría borrar los PVC |
-| ③ Teardown | `scripts/k8s-teardown.sh` (tabla de abajo) | Devuelve `1`: **no se ejecuta** `terraform destroy` |
+| ③ Teardown | `scripts/k8s-teardown.sh` (tabla de abajo) | Termina con un código distinto de `0`: **no se ejecuta** `terraform destroy` |
 | ④ Destroy | `terraform destroy` (si el estado tiene recursos). Después exige `terraform state list` vacío. Siempre comprueba que no hay ninguna instancia `dev-k8s-*` en `pending`/`running`/`stopping`/`stopped` | Falla, lo cancelas o queda algo |
-| ⑤ Barrido | `scripts/k8s-teardown.sh --sweep-only` | — (si queda algo, el resumen lo marca ❌ y el código es `1`) |
+| ⑤ Barrido | `scripts/k8s-teardown.sh --sweep-only` | — (si queda algo o no pudo comprobarlo, el resumen lo marca ❌ y el código es distinto de `0`) |
 | ⑥ Local | Quita `mongo-express.lab.local` de `/etc/hosts` (pide `sudo`), borra `tfplan` y activa el contexto `minikube` si existe | — (si falla `/etc/hosts`, ⚠️ en el resumen; el código no cambia) |
 
 Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
@@ -545,7 +545,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 |---|---|
 | 1 · Kubernetes (si el clúster responde) | `helm uninstall` de mongo-express, mongodb e ingress-nginx. Borra el Deployment de prueba. **Borra los PVC** (`helm uninstall` no borra los de un StatefulSet). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces. Avisa si hay algún Service `LoadBalancer` |
 | 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los discos `available` y los snapshots (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
-| Resultado | Código `0` si no queda nada; `1` si queda algo o no se pudo comprobar (fallo al consultar Kubernetes o AWS). Si no puede consultar los PVs, **no** desinstala el driver |
+| Resultado | Código `0` si no queda nada; `1` si queda algo o no se pudo comprobar (fallo al consultar Kubernetes o AWS). Si una orden falla antes (o pulsas Ctrl+C), se corta con el código de esa orden (`130` con Ctrl+C) y el aviso `❌ El script se cortó antes de terminar`. Si no puede consultar los PVs, **no** desinstala el driver |
 
 | Esperado | Si no |
 |---|---|
@@ -571,7 +571,7 @@ kubectl config use-context minikube
 ```
 | Esperado | Si no |
 |---|---|
-| `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 56 destroyed.` | Si el primero devuelve `1`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
+| `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 56 destroyed.` | Si el primero termina con un código distinto de `0`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
 
 > **¿Y si ejecuté `terraform destroy` a mano, sin el script?** Los discos de MongoDB se quedan `available` y cobrando. Ejecuta `scripts/destroy.sh --yes`: ve el estado vacío, salta ③ y el `destroy`, comprueba que no quedan instancias y el barrido encuentra los discos por sus etiquetas y los borra.
 
