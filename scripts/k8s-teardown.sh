@@ -248,17 +248,29 @@ phase_aws() {
 # FINISHED=1 marca que el propio script ya ha dado su resultado. Se mantiene
 # el código de salida de la orden que falló.
 FINISHED=0
+# El aviso va a una copia de la salida de errores original (fd 3): si el corte
+# llega durante una orden con 2>/dev/null, el aviso no se pierde.
+exec 3>&2
 abort_message() {
-  echo >&2
-  echo "════════════════════════════════════════" >&2
-  echo "  ❌ El script se cortó antes de terminar ($1)." >&2
-  echo "     Lee el error de arriba, corrígelo y repite el script." >&2
-  echo "     No se puede afirmar que no quede nada en AWS." >&2
-  echo "════════════════════════════════════════" >&2
+  {
+    echo
+    echo "════════════════════════════════════════"
+    echo "  ❌ El script se cortó antes de terminar ($1)."
+    echo "     Lee el error de arriba, corrígelo y repite el script."
+    echo "     No se puede afirmar que no quede nada en AWS."
+    echo "════════════════════════════════════════"
+  } >&3
 }
 on_exit() {
   local rc=$?
-  ((rc != 0 && ! FINISHED)) && abort_message "código $rc"
+  ((rc == 0 || FINISHED)) && exit "$rc"
+  # 130/143: una orden murió por Ctrl+C / kill y set -e cortó el script antes
+  # de que se ejecutara on_signal (pasa dentro de $(...)). Se trata igual.
+  case "$rc" in
+    130) on_signal INT ;;
+    143) on_signal TERM ;;
+  esac
+  abort_message "código $rc"
   exit "$rc"
 }
 # Ctrl+C y kill: se avisa y se vuelve a enviar la misma señal para morir por
@@ -267,7 +279,7 @@ on_exit() {
 on_signal() {
   FINISHED=1
   abort_message "señal $1"
-  trap - "$1" EXIT
+  trap - INT TERM EXIT
   kill -s "$1" "$$"
 }
 trap on_exit EXIT
