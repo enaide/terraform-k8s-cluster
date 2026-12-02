@@ -4,11 +4,10 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
-| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). ⚠️ Los pasos 3 (EBS CSI) y 5-8 (MongoDB, mongo-express y destrucción) no se han repetido con ellas. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). ⚠️ Los pasos 3 (EBS CSI) y 5-8 (MongoDB, mongo-express y destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
-> **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta en este orden:
-> `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only` (paso 8).
+> **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
 
 ---
 
@@ -109,7 +108,7 @@ Estos cambios **ya están en el repositorio**. Aquí se explica qué hacen y có
 
 > `c7i-flex.large` ya es el valor por defecto de `worker_instance_type` en `variables.tf`: no hace falta ponerlo en `terraform.tfvars`.
 >
-> ⚠️ **Si cambias `env_prefix` o `aws_region`** en `terraform.tfvars`, cambia también `dev-k8s` y `eu-south-2` en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`) y pasa `ENV_PREFIX` / `AWS_REGION` a `scripts/k8s-teardown.sh`. Si no, el barrido del paso 8 no encuentra los discos y siguen cobrando.
+> ⚠️ **Si cambias `env_prefix` o `aws_region`** en `terraform.tfvars`, cambia también `dev-k8s` y `eu-south-2` en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`) y pasa `ENV_PREFIX` / `AWS_REGION` a `scripts/k8s-teardown.sh`. Si no, el barrido del paso 8 no encuentra los discos y siguen cobrando. `scripts/destroy.sh` compara los dos ficheros y se para, sin destruir nada, si no coinciden.
 
 **1.1 · Planificar** (con el clúster destruido)
 ```bash
@@ -523,47 +522,58 @@ Abre `http://mongo-express.lab.local:30080`, entra con `admin` / tu contraseña 
 
 ## 8. Destrucción sin huérfanos
 
-Script: `scripts/k8s-teardown.sh`. Usa **siempre** el contexto `dev-k8s` (nunca toca minikube).
+Script: `scripts/destroy.sh`. Encadena los pasos y **solo avanza si el anterior salió bien**. `kubectl` y `helm` trabajan **siempre** contra el contexto `dev-k8s`; minikube solo se toca al final, para dejarlo como contexto activo (⑥). Es seguro repetirlo: si se para, corrige lo que indique y vuelve a lanzarlo.
+
+**8.1 · Destruir todo**
+```bash
+scripts/destroy.sh
+```
+Sin `--yes` pide confirmación en `terraform destroy` y antes de borrar cada disco o snapshot huérfano (en ③ y en ⑤). Con `--yes` no pregunta. Sin terminal interactiva y sin `--yes`, no puede confirmar nada: usa `--yes`.
+
+| Paso | Qué hace | Se para si… |
+|---|---|---|
+| ① Configuración | Lee la etiqueta `Project` y la `region` de `k8s/aws-ebs-csi-driver/custom-values.yaml` (son las que llevan los discos) y las compara con `env_prefix` y `aws_region` de `terraform.tfvars` | No coinciden (el barrido buscaría otra etiqueta y los discos seguirían cobrando) o no puede leer alguno de los dos ficheros |
+| ② Acceso | Si Terraform tiene el control plane, comprueba que el contexto `dev-k8s` apunta a `https://<control_plane_public_ip>:6443` y responde. Con el estado vacío salta ③ y el `destroy`, y pasa a comprobar las instancias (④) | `kubectl` apunta a una IP antigua o no responde: el paso ③ no podría borrar los PVC |
+| ③ Teardown | `scripts/k8s-teardown.sh` (tabla de abajo) | Devuelve `1`: **no se ejecuta** `terraform destroy` |
+| ④ Destroy | `terraform destroy` (si el estado tiene recursos). Después exige `terraform state list` vacío. Siempre comprueba que no hay ninguna instancia `dev-k8s-*` en `pending`/`running`/`stopping`/`stopped` | Falla, lo cancelas o queda algo |
+| ⑤ Barrido | `scripts/k8s-teardown.sh --sweep-only` | — (si queda algo, el resumen lo marca ❌ y el código es `1`) |
+| ⑥ Local | Quita `mongo-express.lab.local` de `/etc/hosts` (pide `sudo`), borra `tfplan` y activa el contexto `minikube` si existe | — (si falla `/etc/hosts`, ⚠️ en el resumen; el código no cambia) |
+
+Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 
 | Fase | Qué hace |
 |---|---|
 | 1 · Kubernetes (si el clúster responde) | `helm uninstall` de mongo-express, mongodb e ingress-nginx. Borra el Deployment de prueba. **Borra los PVC** (`helm uninstall` no borra los de un StatefulSet). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces. Avisa si hay algún Service `LoadBalancer` |
-| 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los `available` (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
+| 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los discos `available` y los snapshots (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
 | Resultado | Código `0` si no queda nada; `1` si queda algo |
 
-**8.1 · Con el clúster vivo**
+| Esperado | Si no |
+|---|---|
+| `Destroy complete! Resources: 56 destroyed.`, resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
+
+> ⚠️ **Estado de la validación de `destroy.sh`** (2026-12-02): validados el caso sin clúster (estado vacío → salta ③ y el `destroy`, 0 instancias, barrido limpio, código `0`) y la parada en ① con un prefijo distinto. **Sin validar con un clúster vivo**: pasos ②-④ y el borrado de un huérfano real dentro del script. El borrado de huérfanos de `k8s-teardown.sh --sweep-only` sí está validado (con un huérfano simulado), y la fase de Kubernetes de `k8s-teardown.sh` también (~1 min 20 s: `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`).
+
+**8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
 scripts/k8s-teardown.sh
 ```
-| Esperado (validado, ~1 min 20 s) |
-|---|
-| `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`, `✅ helm uninstall aws-ebs-csi-driver`, namespaces eliminados y `✅ Nada pendiente en AWS fuera de Terraform` |
-
-**8.2 · Destruir la infraestructura**
 ```bash
 terraform destroy
 ```
-| Esperado |
-|---|
-| `Destroy complete! Resources: 56 destroyed.` |
-
-**8.3 · Barrido final**
 ```bash
 scripts/k8s-teardown.sh --sweep-only
 ```
-| Esperado | Si no |
-|---|---|
-| `✅ Nada pendiente en AWS fuera de Terraform` (código 0) | Lista los discos huérfanos y pregunta si borrarlos. Sin terminal interactiva no borra y devuelve código 1: repite con `--yes`. Validado con un huérfano simulado: lo detecta y, con `--yes`, lo borra |
-
-**8.4 · Limpieza local**
 ```bash
 sudo sed -i '/mongo-express.lab.local/d' /etc/hosts
 ```
 ```bash
 kubectl config use-context minikube
 ```
+| Esperado | Si no |
+|---|---|
+| `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 56 destroyed.` | Si el primero devuelve `1`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
 
-> **¿Y si ejecuté `terraform destroy` sin el paso 8.1?** Los discos de MongoDB se quedan `available` y cobrando. `scripts/k8s-teardown.sh --sweep-only` los encuentra por sus etiquetas y los borra.
+> **¿Y si ejecuté `terraform destroy` a mano, sin el script?** Los discos de MongoDB se quedan `available` y cobrando. Ejecuta `scripts/destroy.sh --yes`: ve el estado vacío, salta ③ y el `destroy`, comprueba que no quedan instancias y el barrido encuentra los discos por sus etiquetas y los borra.
 
 ---
 
@@ -583,7 +593,12 @@ kubectl config use-context minikube
 | `503` en mongo-express | Pod de mongo-express no listo | `kubectl -n lab get pods`; `kubectl -n lab logs deploy/mongo-express` |
 | mongo-express no conecta | Contraseña de root mal pasada | Repite 7.1 y 7.2 en la misma terminal |
 | `rs.status()` sin `PRIMARY` | Solo queda 1 de 3 miembros (por ejemplo, se cayó el worker con 2 réplicas) | Espera a que vuelvan los pods: `kubectl -n lab get pods -w` |
-| El barrido dice que un disco está `in-use` | El clúster sigue vivo con ese PVC | Ejecuta `scripts/k8s-teardown.sh` (sin `--sweep-only`) |
+| El barrido dice que un disco está `in-use` | El clúster sigue vivo con ese PVC | Ejecuta `scripts/destroy.sh` (o `scripts/k8s-teardown.sh` sin `--sweep-only`) |
+| `destroy.sh` se para en ① con `No coinciden custom-values.yaml … y terraform.tfvars` | `env_prefix` o `aws_region` distintos en los dos ficheros | Corrige el que esté mal (paso 1) y repite |
+| `destroy.sh` se para en ① con `No se pudieron leer env_prefix / aws_region` | Falta `terraform init` o `terraform.tfvars` | `terraform init` y repite |
+| `destroy.sh` se para en ② con `El contexto 'dev-k8s' apunta a …` | kubeconfig de un despliegue anterior | `source scripts/setup-kubeconfig.sh` y repite. No se ha destruido nada |
+| `destroy.sh` se para en ② con `El API server … no responde` | El contexto es correcto pero el clúster no contesta | Revisa el clúster (red, puerto 6443, nodos). No se ha destruido nada |
+| `destroy.sh` se para en ③ | `k8s-teardown.sh` devolvió `1`: quedan PVs de EBS, o discos o snapshots del driver sin borrar (por ejemplo, sin terminal interactiva y sin `--yes`) | Revisa los mensajes del teardown; `kubectl -n kube-system logs deploy/ebs-csi-controller -c ebs-plugin`. Si solo faltaba confirmar, repite con `--yes`. No se ha destruido nada |
 
 ---
 
@@ -596,7 +611,8 @@ kubectl config use-context minikube
 | `k8s/ingress-nginx/custom-values.yaml` | ingress-nginx 4.15.1: NodePort 30080/30443 |
 | `k8s/mongodb/custom-values.yaml` | MongoDB 16.5.45: replica set de 3, `bitnamilegacy`, gp3 1 GiB |
 | `k8s/mongo-express/custom-values.yaml` | mongo-express 7.0.0: replica set, login e Ingress |
-| `scripts/k8s-teardown.sh` | Destrucción de lo que Terraform no controla |
+| `scripts/destroy.sh` | Destrucción completa con controles entre pasos (paso 8) |
+| `scripts/k8s-teardown.sh` | Destrucción de lo que Terraform no controla (lo usa `destroy.sh`) |
 | `iam.tf`, `instances.tf`, `variables.tf` | Política EBS CSI, IMDS y tipo de worker |
 
 Cada `custom-values.yaml` lleva en su cabecera el chart, la versión fijada y el comando de instalación.

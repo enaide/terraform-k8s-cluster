@@ -55,7 +55,7 @@ Lista orientativa, de lo más sencillo a lo más complejo:
 - ⚠️ El **NAT Gateway** se paga por hora **y** por cada GB que pasa por él, aunque el clúster esté parado. En un laboratorio que se crea y se destruye es fácil olvidarlo. Consultar el precio actual en `eu-south-2` antes de empezar.
 - ⚠️ El **balanceador** y los **endpoints de VPC de tipo Interface** también se pagan por hora.
 - Los endpoints de VPC de tipo **Gateway** (S3) no tienen coste por hora (⚠️ comprobar).
-- Mantener la disciplina del proyecto: **todo lo que se cree debe destruirse** con `terraform destroy` y, para lo que cree Kubernetes, con `scripts/k8s-teardown.sh`.
+- Mantener la disciplina del proyecto: **todo lo que se cree debe destruirse** con `scripts/destroy.sh`, que ejecuta `scripts/k8s-teardown.sh` (lo que crea Kubernetes), `terraform destroy` y un barrido final.
 
 ## 5. Relacionado
 
