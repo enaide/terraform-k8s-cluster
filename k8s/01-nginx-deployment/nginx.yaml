@@ -36,7 +36,9 @@ spec:
         - name: nginx
           image: nginx:1.27-alpine
           ports:
-            - containerPort: 80
+            - name: http
+              protocol: TCP
+              containerPort: 80
           resources:
             requests:
               cpu: 50m
@@ -65,5 +67,7 @@ spec:
   selector:
     app: nginx
   ports:
-    - port: 80
+    - name: http
+      protocol: TCP
+      port: 80
       targetPort: 80
