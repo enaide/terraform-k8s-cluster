@@ -2,19 +2,19 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # destroy.sh — Destruye el laboratorio completo, paso a paso y con controles.
 #
-# Encadena los pasos 5.2 → 5.5 del runbook. Cada paso solo empieza si el
+# Es el paso 8 de docs/lab-k8s-mongodb-helm.md. Cada paso solo empieza si el
 # anterior terminó bien:
 #   ① Configuración: prefijo y región de las etiquetas de los discos
 #      (k8s/aws-ebs-csi-driver/custom-values.yaml), comparados con Terraform
 #   ② ¿Hay clúster?: si Terraform tiene el control plane, kubectl DEBE
 #      apuntar a su IP actual y responder
-#   ③ 5.2 scripts/k8s-teardown.sh           (Helm, PVC y discos EBS)
-#   ④ 5.3 terraform destroy                 (+ estado vacío y 0 instancias)
-#   ⑤ 5.4 scripts/k8s-teardown.sh --sweep-only  (barrido final de AWS)
-#   ⑥ 5.5 Limpieza local: /etc/hosts, tfplan y contexto minikube
+#   ③ scripts/k8s-teardown.sh           (Helm, PVC y discos EBS)
+#   ④ terraform destroy                 (+ estado vacío y 0 instancias)
+#   ⑤ scripts/k8s-teardown.sh --sweep-only  (barrido final de AWS)
+#   ⑥ Limpieza local: /etc/hosts, tfplan y contexto minikube
 #
 # Es seguro repetirlo: si se para a mitad, corrige lo que indique y vuelve a
-# ejecutarlo. Con el estado de Terraform vacío se saltan 5.2 y 5.3: solo
+# ejecutarlo. Con el estado de Terraform vacío se saltan ③ y el destroy: solo
 # comprueba que no quedan instancias y hace el barrido.
 #
 # Opciones:
@@ -141,7 +141,7 @@ STATE_COUNT=$(grep -c . <<<"$STATE" || true)
 
 if ((STATE_COUNT == 0)); then
   echo "  ✅ Estado vacío: no hay nada que destruir con Terraform"
-  record "⏭" "② Sin recursos en Terraform: se saltan 5.2 y 5.3"
+  record "⏭" "② Sin recursos en Terraform: se saltan ③ y el destroy"
   CLUSTER=0
 elif grep -qx 'aws_instance.control_plane' <<<"$STATE"; then
   CLUSTER=1
@@ -160,7 +160,7 @@ elif grep -qx 'aws_instance.control_plane' <<<"$STATE"; then
   if [[ "$SERVER" != "https://$CP_IP:6443" ]]; then
     stop "② Acceso" \
       "El contexto '$K8S_CONTEXT' apunta a '${SERVER:-<no existe>}', pero el control plane actual es https://$CP_IP:6443." \
-      "Sin esto, el paso 5.2 no borraría los PVC. Ejecuta: source scripts/setup-kubeconfig.sh" \
+      "Sin esto, el paso ③ no borraría los PVC. Ejecuta: source scripts/setup-kubeconfig.sh" \
       "y vuelve a lanzar este script. No se ha destruido nada."
   fi
   if ! k get --raw /readyz >/dev/null 2>&1; then
@@ -173,41 +173,41 @@ elif grep -qx 'aws_instance.control_plane' <<<"$STATE"; then
 else
   CLUSTER=0
   echo "  ⚠️  $STATE_COUNT recursos en Terraform, pero sin control plane: no hay clúster que limpiar"
-  record "⏭" "② Sin control plane: se salta 5.2"
+  record "⏭" "② Sin control plane: se salta ③"
 fi
 
-# ── ③ 5.2 Limpiar lo que Terraform no controla ───────────────────────────────
+# ── ③ Limpiar lo que Terraform no controla ───────────────────────────────
 if ((CLUSTER)); then
   echo
-  echo "▶ ③ 5.2 — scripts/k8s-teardown.sh"
+  echo "▶ ③ — scripts/k8s-teardown.sh"
   if "$TEARDOWN" "${YES_FLAG[@]}"; then
-    record "✅" "③ 5.2 Teardown de Kubernetes y AWS"
+    record "✅" "③ Teardown de Kubernetes y AWS"
   else
-    stop "③ 5.2 Teardown" \
+    stop "③ Teardown" \
       "k8s-teardown.sh terminó con error: queda algo por limpiar (ver arriba)." \
       "NO se ejecuta terraform destroy. Corrige el problema y repite este script."
   fi
 fi
 
-# ── ④ 5.3 terraform destroy ──────────────────────────────────────────────────
+# ── ④ terraform destroy ──────────────────────────────────────────────────
 if ((STATE_COUNT > 0)); then
   echo
-  echo "▶ ④ 5.3 — terraform destroy"
+  echo "▶ ④ — terraform destroy"
   DESTROY_ARGS=()
   ((ASSUME_YES)) && DESTROY_ARGS=(-auto-approve)
   if ! tf destroy "${DESTROY_ARGS[@]}"; then
-    stop "④ 5.3 terraform destroy" "terraform destroy falló o se canceló. Repite este script."
+    stop "④ terraform destroy" "terraform destroy falló o se canceló. Repite este script."
   fi
 
   # Si no se puede leer el estado, parar: un fallo no equivale a "vacío".
   STATE_AFTER=$(tf state list) ||
-    stop "④ 5.3 Verificación" "No se pudo leer el estado de Terraform tras el destroy (credenciales o backend). Repite este script."
+    stop "④ Verificación" "No se pudo leer el estado de Terraform tras el destroy (credenciales o backend). Repite este script."
   LEFT=$(grep -c . <<<"$STATE_AFTER" || true)
-  ((LEFT == 0)) || stop "④ 5.3 Verificación" "Quedan $LEFT recursos en el estado de Terraform (terraform state list)"
-  record "✅" "④ 5.3 terraform destroy (estado vacío)"
+  ((LEFT == 0)) || stop "④ Verificación" "Quedan $LEFT recursos en el estado de Terraform (terraform state list)"
+  record "✅" "④ terraform destroy (estado vacío)"
 fi
 
-# Instancias del laboratorio vivas (mismo filtro que el runbook 5.4). Se
+# Instancias del laboratorio vivas (etiqueta Name, como en la guía, paso 1.3). Se
 # comprueba siempre: también detecta instancias que Terraform ya no conoce.
 INSTANCES=$(aws ec2 describe-instances --profile "$AWS_PROFILE" --region "$REGION" \
   --filters "Name=tag:Name,Values=$PREFIX-*" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
@@ -219,20 +219,20 @@ fi
 echo "  ✅ Ninguna instancia $PREFIX-* viva"
 record "✅" "④ 0 instancias $PREFIX-*"
 
-# ── ⑤ 5.4 Barrido final de AWS ───────────────────────────────────────────────
+# ── ⑤ Barrido final de AWS ───────────────────────────────────────────────
 echo
-echo "▶ ⑤ 5.4 — scripts/k8s-teardown.sh --sweep-only"
+echo "▶ ⑤ — scripts/k8s-teardown.sh --sweep-only"
 SWEEP_OK=1
 if "$TEARDOWN" --sweep-only "${YES_FLAG[@]}"; then
-  record "✅" "⑤ 5.4 Barrido: nada pendiente en AWS"
+  record "✅" "⑤ Barrido: nada pendiente en AWS"
 else
   SWEEP_OK=0
-  record "❌" "⑤ 5.4 Barrido: quedan discos o snapshots (repite con --yes)"
+  record "❌" "⑤ Barrido: quedan discos o snapshots (repite con --yes)"
 fi
 
-# ── ⑥ 5.5 Limpieza local ─────────────────────────────────────────────────────
+# ── ⑥ Limpieza local ─────────────────────────────────────────────────────
 echo
-echo "▶ ⑥ 5.5 — Limpieza local"
+echo "▶ ⑥ — Limpieza local"
 LOCAL_OK=1
 
 if grep -q "$LAB_HOST" /etc/hosts 2>/dev/null; then
@@ -254,9 +254,9 @@ if kubectl config get-contexts minikube >/dev/null 2>&1; then
 fi
 
 if ((LOCAL_OK)); then
-  record "✅" "⑥ 5.5 Limpieza local"
+  record "✅" "⑥ Limpieza local"
 else
-  record "⚠️ " "⑥ 5.5 Limpieza local incompleta (/etc/hosts)"
+  record "⚠️ " "⑥ Limpieza local incompleta (/etc/hosts)"
 fi
 
 ((SWEEP_OK)) && summary_and_exit 0

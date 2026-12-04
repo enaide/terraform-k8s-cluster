@@ -7,8 +7,11 @@
 #   helm upgrade --install mongo-express cowboysysop/mongo-express \
 #     --kube-context dev-k8s --namespace lab --version 7.0.0 \
 #     -f k8s/mongo-express/custom-values.yaml \
-#     --set mongodbAdminPassword="$MONGODB_ROOT_PASSWORD" \
-#     --set basicAuthPassword="$ME_WEB_PASSWORD"
+#     --set mongodbAdminPassword="${MONGODB_ROOT_PASSWORD:?vacía}" \
+#     --set basicAuthPassword="${ME_WEB_PASSWORD:?vacía}"
+#
+# ⚠️ Si basicAuthPassword llega vacía, el chart DESACTIVA el login sin avisar
+#    (ME_CONFIG_BASICAUTH=false). ${VAR:?} para la orden si la variable está vacía.
 #
 # ⚠️ mongo-express está descontinuado: solo para pruebas.
 # Acceso: http://mongo-express.lab.local:30080 (IP de un worker en /etc/hosts).

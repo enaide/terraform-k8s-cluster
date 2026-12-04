@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
-| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). ⚠️ Los pasos 3 (EBS CSI) y 5-8 (MongoDB, mongo-express y destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover), 7 (mongo-express) y 8 (destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -305,6 +305,8 @@ kubectl get pv
 |---|
 | `No resources found` y, en AWS, el volumen ya no existe (`InvalidVolume.NotFound`) |
 
+> El driver tarda unos segundos en borrar el disco (validado: 20-30 s). Si `kubectl get pv` todavía muestra el PV, espera y repítelo.
+
 ---
 
 ## 4. ingress-nginx
@@ -461,7 +463,9 @@ kubectl -n lab exec mongodb-0 -c mongodb -- mongosh --quiet -u root -p "$MONGODB
 
 Valores: `k8s/mongo-express/custom-values.yaml` (chart comunitario `cowboysysop/mongo-express` 7.0.0, imagen oficial `mongo-express:1.0.2`).
 
-> ⚠️ mongo-express está **descontinuado**: solo para pruebas. Como el rango NodePort está abierto a internet, **cualquiera con la IP llega a la pantalla de login**: por eso la contraseña web es obligatoria y aleatoria, y el clúster se destruye al acabar la sesión.
+> ⚠️ mongo-express está **descontinuado**: solo para pruebas. Como el rango NodePort está abierto a internet, **cualquiera con la IP llega a la pantalla de login**: por eso la contraseña web es aleatoria y el clúster se destruye al acabar la sesión.
+>
+> ⚠️ **El chart no obliga a poner contraseña:** si `basicAuthPassword` llega vacía, **desactiva el login sin avisar** (`ME_CONFIG_BASICAUTH: "false"`) y la base de datos queda abierta a internet. Por eso el comando 7.2 usa `${ME_WEB_PASSWORD:?…}`: si la variable está vacía (por ejemplo, en una terminal nueva), la orden se para antes de llamar a `helm`.
 
 | Valor | Qué hace |
 |---|---|
@@ -470,7 +474,7 @@ Valores: `k8s/mongo-express/custom-values.yaml` (chart comunitario `cowboysysop/
 | `basicAuthUsername: admin` | Login de la web. La contraseña llega con `--set` |
 | `ingress` | `ingressClassName: nginx`, host `mongo-express.lab.local`, ruta `/` |
 
-> **Por qué `--set` y no `existingSecret: mongodb`:** el chart leería de ese Secret también `site-cookie-secret`, `site-session-secret` y `basic-auth-password`, que no existen, y el pod no arrancaría.
+> **Por qué `--set` y no `existingSecret: mongodb`:** el chart buscaría en ese Secret `site-cookie-secret`, `site-session-secret` y `basic-auth-password`, que no existen, y el pod no arrancaría. Además, buscaría la contraseña de root en `mongodb-admin-password`, pero el Secret `mongodb` la guarda en `mongodb-root-password`.
 
 **7.1 · Preparar las contraseñas** (en la misma terminal del paso 6)
 ```bash
@@ -482,21 +486,30 @@ export ME_WEB_PASSWORD=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
 ```bash
 echo "$ME_WEB_PASSWORD"
 ```
-Apúntala: es tu contraseña de la web (usuario `admin`). Si la pierdes, la recuperas con:
-```bash
-kubectl -n lab get secret mongo-express -o jsonpath='{.data.basic-auth-password}' | base64 -d; echo
-```
+Apúntala: es tu contraseña de la web (usuario `admin`). Hasta el paso 7.2 solo existe en esta terminal: si la cierras antes de instalar, repite 7.1.
 
 **7.2 · Instalar**
 ```bash
-helm upgrade --install mongo-express cowboysysop/mongo-express --kube-context dev-k8s --namespace lab --version 7.0.0 -f k8s/mongo-express/custom-values.yaml --set mongodbAdminPassword="$MONGODB_ROOT_PASSWORD" --set basicAuthPassword="$ME_WEB_PASSWORD" --wait --timeout 5m
+helm upgrade --install mongo-express cowboysysop/mongo-express --kube-context dev-k8s --namespace lab --version 7.0.0 -f k8s/mongo-express/custom-values.yaml --set mongodbAdminPassword="${MONGODB_ROOT_PASSWORD:?vacía, repite 7.1}" --set basicAuthPassword="${ME_WEB_PASSWORD:?vacía, repite 7.1}" --wait --timeout 5m
 ```
+| Si sale | Qué pasa |
+|---|---|
+| `ME_WEB_PASSWORD: vacía, repite 7.1` (o `MONGODB_ROOT_PASSWORD: …`) | Estás en otra terminal y la variable no existe. No se ha instalado nada: repite 7.1 y luego 7.2 |
+
 ```bash
 kubectl -n lab get pods,ingress
 ```
 | Esperado |
 |---|
 | Pod `mongo-express-…` `Running` e Ingress `mongo-express   nginx   mongo-express.lab.local` |
+
+**Recuperar la contraseña web** (solo **después** de 7.2: el Secret `mongo-express` lo crea el chart al instalarse):
+```bash
+kubectl -n lab get secret mongo-express -o jsonpath='{.data.basic-auth-password}' | base64 -d; echo
+```
+| Si sale | Por qué |
+|---|---|
+| `Error from server (NotFound): secrets "mongo-express" not found` | mongo-express todavía no está instalado. Usa `echo "$ME_WEB_PASSWORD"` en la terminal del 7.1, o haz 7.2 primero |
 
 **7.3 · Probar con curl** (sustituye la IP por la de un worker)
 ```bash
@@ -592,6 +605,9 @@ kubectl config use-context minikube
 | `404` en mongo-express | Falta la cabecera `Host` o la línea de `/etc/hosts` | 7.3 / 7.4 |
 | `503` en mongo-express | Pod de mongo-express no listo | `kubectl -n lab get pods`; `kubectl -n lab logs deploy/mongo-express` |
 | mongo-express no conecta | Contraseña de root mal pasada | Repite 7.1 y 7.2 en la misma terminal |
+| `secrets "mongo-express" not found` | Se pidió la contraseña web antes de instalar mongo-express (7.2) | Haz 7.2 primero o usa `echo "$ME_WEB_PASSWORD"` |
+| `ME_WEB_PASSWORD: vacía, repite 7.1` al instalar | Terminal nueva: las variables del 7.1 no existen | Repite 7.1 y 7.2 en la misma terminal |
+| mongo-express abre sin pedir login | Se instaló con la contraseña web vacía (comando sin `${…:?}`) | Repite 7.1 y 7.2 exactamente como están en la guía, y comprueba el `401` de 7.3 |
 | `rs.status()` sin `PRIMARY` | Solo queda 1 de 3 miembros (por ejemplo, se cayó el worker con 2 réplicas) | Espera a que vuelvan los pods: `kubectl -n lab get pods -w` |
 | El barrido dice que un disco está `in-use` | El clúster sigue vivo con ese PVC | Ejecuta `scripts/destroy.sh` (o `scripts/k8s-teardown.sh` sin `--sweep-only`) |
 | `destroy.sh` se para en ① con `No coinciden custom-values.yaml … y terraform.tfvars` | `env_prefix` o `aws_region` distintos en los dos ficheros | Corrige el que esté mal (paso 1) y repite |
