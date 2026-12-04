@@ -25,7 +25,7 @@ output "clb_dns_name" {
 
 output "clb_hosts_hint" {
   value       = "IP del CLB para /etc/hosts: dig +short ${aws_elb.k8s-clb.dns_name}"
-  description = "Cómo obtener la IP del CLB (puede cambiar: AWS no garantiza IP fija en Classic)"
+  description = "Cómo obtener la IP del CLB (AWS da un nombre DNS, no IP fijas: repite dig en cada despliegue)"
 }
 
 output "ssh_control_plane" {
