@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
-| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover), 7 (mongo-express) y 8 (destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. **Desde el 2026-12-04 la entrada es un Classic Load Balancer (CLB)** creado por Terraform (`clb.tf`), en lugar de un NLB, porque la cuenta (plan Free) rechaza el NLB. Validado con un despliegue real el 2026-12-04: pasos 1.1-1.2 (`63 added`), 4.1-4.3 por el CLB y 8 (`destroy.sh`, `63 destroyed`). ⚠️ Los pasos 7.3 y 7.4 (mongo-express por el CLB) no se han repetido. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover) y 7 (mongo-express) no se han repetido con ellas. El paso 8 (`destroy.sh`) se validó con clúster vivo el 2026-12-04, pero solo con ingress-nginx: ⚠️ falta probarlo con MongoDB y sus discos (PVC). **Desde el 2026-12-04 la entrada es un Classic Load Balancer (CLB)** creado por Terraform (`clb.tf`), en lugar de un NLB, porque la cuenta (plan Free) rechaza el NLB. Validado con un despliegue real el 2026-12-04: pasos 1.1-1.2 (`63 added`), 4.1-4.3 por el CLB y 8 (`destroy.sh`, `63 destroyed`). ⚠️ Los pasos 7.3 y 7.4 (mongo-express por el CLB) no se han repetido. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -54,7 +54,7 @@ flowchart LR
 | **Un solo CLB para todas las apps** | En modo TCP el CLB solo pasa el tráfico (no lee el nombre). Quien lee la cabecera `Host` y reparte a cada app es ingress-nginx. Las apps usan `ClusterIP` |
 | **ingress-nginx sigue en NodePort** | El CLB entrega en los puertos 30080/30443 de los dos workers. Abre él mismo la conexión, así que ingress-nginx ve la IP del CLB, no la de tu PC |
 | **Entrada solo por el CLB** | La regla `worker_nodeport` abre **solo** 30080 y 30443, y **solo** al security group del CLB. Un `curl` directo a `<IP_worker>:30080` ya no responde, y un Service `NodePort` creado por error no queda expuesto. Validado el 2026-12-04: `000` (*timeout*) en 30080, 30443 y 31000 de un worker |
-| **Cualquier worker sirve** | Con `externalTrafficPolicy: Cluster`, kube-proxy reenvía al pod del controlador aunque esté en el otro worker (validado: `404` por las dos IPs) |
+| **Cualquier worker sirve** | Con `externalTrafficPolicy: Cluster`, kube-proxy reenvía al pod del controlador aunque esté en el otro worker (validado el 2026-12-04: los dos workers `InService` por el CLB con el pod en un solo worker) |
 | **MongoDB nunca se expone** | Solo tiene Services `ClusterIP`. Desde internet solo se llega a la interfaz web, y con login |
 | **EBS CSI driver** | Sin *cloud provider*, Kubernetes no sabe crear discos en AWS. Este driver lo hace |
 
@@ -544,7 +544,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -u "admin:$ME_WEB_PASSWORD" -H "Host: m
 
 **7.4 · Abrir en el navegador**
 
-El navegador no deja poner la cabecera `Host` a mano: apunta el nombre a una IP del CLB en tu `/etc/hosts` (`dig` puede devolver varias: el 2026-12-04 salieron 2; vale cualquiera). ⚠️ El Classic no tiene IP fija: AWS puede cambiarla mientras existe (y cambia en cada despliegue). Si deja de cargar, repite `dig` y corrige la línea.
+El navegador no deja poner la cabecera `Host` a mano: apunta el nombre a una IP del CLB en tu `/etc/hosts` (`dig` puede devolver varias: el 2026-12-04 salieron 2; vale cualquiera). El CLB se usa por su nombre DNS, que AWS resuelve a las IP de sus nodos. ⚠️ AWS no dice si esas IP son fijas, y cada despliegue crea un CLB nuevo con otras IP. Si deja de cargar, repite `dig` y corrige la línea.
 ```bash
 dig +short <CLB_DNS>
 ```
@@ -570,7 +570,7 @@ Sin `--yes` pide confirmación en `terraform destroy` y antes de borrar cada dis
 | ① Configuración | Lee la etiqueta `Project` y la `region` de `k8s/aws-ebs-csi-driver/custom-values.yaml` (son las que llevan los discos) y las compara con `env_prefix` y `aws_region` de `terraform.tfvars` | No coinciden (el barrido buscaría otra etiqueta y los discos seguirían cobrando) o no puede leer alguno de los dos ficheros |
 | ② Acceso | Si Terraform tiene el control plane, comprueba que el contexto `dev-k8s` apunta a `https://<control_plane_public_ip>:6443` y responde. Con el estado vacío salta ③ y el `destroy`, y pasa a comprobar las instancias (④) | `kubectl` apunta a una IP antigua o no responde: el paso ③ no podría borrar los PVC |
 | ③ Teardown | `scripts/k8s-teardown.sh` (tabla de abajo) | Termina con un código distinto de `0`: **no se ejecuta** `terraform destroy` |
-| ④ Destroy | `terraform destroy` (si el estado tiene recursos). Después exige `terraform state list` vacío. Siempre comprueba que no hay ninguna instancia `dev-k8s-*` en `pending`/`running`/`stopping`/`stopped` | Falla, lo cancelas o queda algo |
+| ④ Destroy | `terraform destroy` (si el estado tiene recursos). Después exige `terraform state list` vacío. Siempre comprueba que no hay ninguna instancia `dev-k8s-*` en `pending`/`running`/`stopping`/`stopped` y ningún balanceador `dev-k8s-*` (Classic ni ELBv2) | Falla, lo cancelas o queda algo |
 | ⑤ Barrido | `scripts/k8s-teardown.sh --sweep-only` | — (si queda algo o no pudo comprobarlo, el resumen lo marca ❌ y el código es distinto de `0`) |
 | ⑥ Local | Quita `mongo-express.lab.local` de `/etc/hosts` (pide `sudo`), borra `tfplan` y activa el contexto `minikube` si existe | — (si falla `/etc/hosts`, ⚠️ en el resumen; el código no cambia) |
 
@@ -586,7 +586,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 |---|---|
 | `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
 
-> ⚠️ **Estado de la validación de `destroy.sh`**: el 2026-12-04 se validó **con un clúster vivo** (solo ingress-nginx, sin MongoDB ni PVC): pasos ①-⑥ en ✅, `63 destroyed`, barrido limpio. El 2026-12-02 se validaron el caso sin clúster (estado vacío → salta ③ y el `destroy`, 0 instancias, barrido limpio, código `0`) y la parada en ① con un prefijo distinto. **Sin validar**: el script con MongoDB y discos EBS vivos, y el borrado de un huérfano real dentro del script. El borrado de huérfanos de `k8s-teardown.sh --sweep-only` sí está validado (con un huérfano simulado), y la fase de Kubernetes de `k8s-teardown.sh` también (~1 min 20 s: `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`).
+> ⚠️ **Estado de la validación de `destroy.sh`**: el 2026-12-04 se validó **con un clúster vivo** (solo ingress-nginx, sin MongoDB ni PVC): pasos ①-⑥ en ✅, `63 destroyed`, barrido limpio. El 2026-12-02 se validaron el caso sin clúster (estado vacío → salta ③ y el `destroy`, 0 instancias, barrido limpio, código `0`) y la parada en ① con un prefijo distinto. **Sin validar**: el script con MongoDB y discos EBS vivos, el borrado de un huérfano real dentro del script, y la comprobación de balanceadores de ④ (añadida después; sus dos consultas a AWS solo se probaron a mano, sin balanceadores). El borrado de huérfanos de `k8s-teardown.sh --sweep-only` sí está validado (con un huérfano simulado), y la fase de Kubernetes de `k8s-teardown.sh` también (~1 min 20 s: `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`).
 
 **8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
@@ -608,7 +608,7 @@ kubectl config use-context minikube
 |---|---|
 | `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 63 destroyed.` | Si el primero termina con un código distinto de `0`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
 
-> **¿Y si ejecuté `terraform destroy` a mano, sin el script?** Los discos de MongoDB se quedan `available` y cobrando. Ejecuta `scripts/destroy.sh --yes`: ve el estado vacío, salta ③ y el `destroy`, comprueba que no quedan instancias y el barrido encuentra los discos por sus etiquetas y los borra.
+> **¿Y si ejecuté `terraform destroy` a mano, sin el script?** Los discos de MongoDB se quedan `available` y cobrando. Ejecuta `scripts/destroy.sh --yes`: ve el estado vacío, salta ③ y el `destroy`, comprueba que no quedan instancias ni balanceadores y el barrido encuentra los discos por sus etiquetas y los borra.
 
 ---
 
@@ -638,6 +638,7 @@ kubectl config use-context minikube
 | `destroy.sh` se para en ① con `No se pudieron leer env_prefix / aws_region` | Falta `terraform init` o `terraform.tfvars` | `terraform init` y repite |
 | `destroy.sh` se para en ② con `El contexto 'dev-k8s' apunta a …` | kubeconfig de un despliegue anterior | `source scripts/setup-kubeconfig.sh` y repite. No se ha destruido nada |
 | `destroy.sh` se para en ② con `El API server … no responde` | El contexto es correcto pero el clúster no contesta | Revisa el clúster (red, puerto 6443, nodos). No se ha destruido nada |
+| `destroy.sh` se para en ④ con `Siguen vivos balanceadores dev-k8s-*` | Un balanceador que Terraform ya no conoce (creado a mano o de un despliegue anterior) sigue cobrando | Bórralo en la consola (EC2 → Load Balancers) o con `aws elb delete-load-balancer --load-balancer-name <nombre>` (Classic) y repite |
 | `destroy.sh` se para en ③ | `k8s-teardown.sh` devolvió `1`: quedan PVs de EBS, o discos o snapshots del driver sin borrar (por ejemplo, sin terminal interactiva y sin `--yes`) | Revisa los mensajes del teardown; `kubectl -n kube-system logs deploy/ebs-csi-controller -c ebs-plugin`. Si solo faltaba confirmar, repite con `--yes`. No se ha destruido nada |
 
 ---
@@ -663,4 +664,4 @@ Cada `custom-values.yaml` lleva en su cabecera el chart, la versión fijada y el
 - [`bitnamilegacy/mongodb` en Docker Hub](https://hub.docker.com/r/bitnamilegacy/mongodb) · [Verificación de imágenes en los charts de Bitnami (issue 30850, citado en el propio chart)](https://github.com/bitnami/charts/issues/30850)
 - [Retirada de ingress-nginx (blog de Kubernetes)](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 - [Repositorio de charts `cowboysysop`](https://cowboysysop.github.io/charts/)
-- [Classic Load Balancer: introducción ("previous generation")](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/introduction.html) · [Health checks del Classic](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/elb-healthchecks.html) · [ALB: mínimo dos zonas](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html)
+- [Classic Load Balancer: introducción ("previous generation")](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/introduction.html) · [Health checks del Classic](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/elb-healthchecks.html) · [Classic público: nombre DNS e IP de los nodos](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/elb-internet-facing-load-balancers.html) · [ALB: mínimo dos zonas](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html)

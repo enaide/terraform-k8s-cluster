@@ -56,7 +56,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | 7 | `wait.tf` y `scripts/wait-for-cluster.sh` | `apply` que no termina hasta que el clúster está sano |
 | 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/`, `scripts/k8s-teardown.sh` y `scripts/destroy.sh` | Laboratorio guiado con Helm y destrucción encadenada, con controles entre pasos, de lo que Terraform no controla |
 
-> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el laboratorio completo el 2026-11-25 y el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
+> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el laboratorio completo el 2026-11-25 y el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01, y la entrada por el Classic Load Balancer y la destrucción con clúster vivo el 2026-12-04. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
 
 ## Decisiones de ingeniería
 
@@ -252,7 +252,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 | ingress-nginx | chart `4.15.1` (controlador `v1.15.1`) | Probado solo con Kubernetes 1.31–1.35. Repositorio archivado el 2026-03-24: sin más versiones ni parches ([GitHub](https://github.com/kubernetes/ingress-nginx)) | ⚠️ Fuera de la matriz oficial. Validado en el laboratorio con las versiones actuales el 2026-12-01 (`404` sin reglas y `200` con una regla Ingress, por los dos workers). Sustituirlo es un [próximo paso](#limitaciones-conocidas-y-próximos-pasos) |
 | MongoDB (Bitnami) / mongo-express | chart `16.5.45` / chart `7.0.0` | Imágenes `bitnamilegacy` congeladas, sin parches | ⚠️ Solo laboratorio. Sin matriz de compatibilidad revisada |
 
-> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). ⚠️ La persistencia y el failover (6.3-6.6), mongo-express (7) y la destrucción con clúster vivo (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
+> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). Ese mismo día se validaron la entrada por el Classic Load Balancer (paso 4) y la destrucción con clúster vivo (8, `63 destroyed`), esta última solo con ingress-nginx. ⚠️ La persistencia y el failover (6.3-6.6), mongo-express (7) y la destrucción con MongoDB y sus discos (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
 
 ## Inicio rápido
 
@@ -323,7 +323,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 
    El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, validado el 2026-12-04; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
 
-   Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias y el barrido borra los discos huérfanos.
+   Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias ni balanceadores y el barrido borra los discos huérfanos.
 
    El bucket de estado del backend no lo gestiona este proyecto y no se elimina.
 

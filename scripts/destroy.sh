@@ -9,7 +9,7 @@
 #   ② ¿Hay clúster?: si Terraform tiene el control plane, kubectl DEBE
 #      apuntar a su IP actual y responder
 #   ③ scripts/k8s-teardown.sh           (Helm, PVC y discos EBS)
-#   ④ terraform destroy                 (+ estado vacío y 0 instancias)
+#   ④ terraform destroy                 (+ estado vacío, 0 instancias y 0 balanceadores)
 #   ⑤ scripts/k8s-teardown.sh --sweep-only  (barrido final de AWS)
 #   ⑥ Limpieza local: /etc/hosts, tfplan y contexto minikube
 #
@@ -218,6 +218,21 @@ if [[ -n "$INSTANCES" ]]; then
 fi
 echo "  ✅ Ninguna instancia $PREFIX-* viva"
 record "✅" "④ 0 instancias $PREFIX-*"
+
+# Balanceadores del laboratorio (Classic y ELBv2): cobran por hora. El CLB lo
+# borra terraform destroy; esto detecta uno que Terraform ya no conoce.
+LBS=$(
+  aws elb describe-load-balancers --profile "$AWS_PROFILE" --region "$REGION" \
+    --query "LoadBalancerDescriptions[?starts_with(LoadBalancerName, '$PREFIX-')].LoadBalancerName" --output text &&
+    aws elbv2 describe-load-balancers --profile "$AWS_PROFILE" --region "$REGION" \
+      --query "LoadBalancers[?starts_with(LoadBalancerName, '$PREFIX-')].LoadBalancerName" --output text
+) || stop "④ Balanceadores" "No se pudo consultar Elastic Load Balancing"
+LBS=$(xargs <<<"$LBS")
+if [[ -n "$LBS" ]]; then
+  stop "④ Balanceadores" "Siguen vivos balanceadores $PREFIX-*: $LBS"
+fi
+echo "  ✅ Ningún balanceador $PREFIX-* vivo"
+record "✅" "④ 0 balanceadores $PREFIX-*"
 
 # ── ⑤ Barrido final de AWS ───────────────────────────────────────────────
 echo
