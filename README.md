@@ -52,7 +52,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | 3 | `scripts/bootstrap.sh.tpl` y `scripts/init.sh` | `user_data` mínimo y orquestador por fases con logs y fallo rápido |
 | 4 | `scripts/control-plane/06-kubeadm-init.sh` y `scripts/worker/06-kubeadm-join.sh` | Protocolo de coordinación entre nodos vía SSM, con rechazo de `join-command` obsoletos |
 | 5 | `locals.tf` y `s3_scripts.tf` | Distribución de scripts: `file()` frente a `templatefile()` y `etag` |
-| 6 | `security_group_rules.tf` | Reglas por rol, con referencias entre Security Groups |
+| 6 | `security_group_rules.tf` y `clb.tf` | Reglas por rol, con referencias entre Security Groups. Un Classic Load Balancer público delante de ingress-nginx: el NodePort solo acepta tráfico del CLB |
 | 7 | `wait.tf` y `scripts/wait-for-cluster.sh` | `apply` que no termina hasta que el clúster está sano |
 | 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/`, `scripts/k8s-teardown.sh` y `scripts/destroy.sh` | Laboratorio guiado con Helm y destrucción encadenada, con controles entre pasos, de lo que Terraform no controla |
 
@@ -74,7 +74,8 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | IAM | Un rol por tipo de nodo. Control-plane: `ssm:PutParameter` solo sobre sus 2 parámetros. Workers: `ssm:GetParameter` sobre los mismos y `AmazonEBSCSIDriverPolicyV2`. Ambos: `AmazonSSMManagedInstanceCore` y S3 de solo lectura acotado a sus prefijos | Mínimo privilegio: un worker no puede escribir el join. No hay credenciales en las instancias |
 | Metadatos | `metadata_options` con `http_tokens = "required"` y `http_put_response_hop_limit = 2` | IMDSv2 obligatorio y accesible desde pods (lo necesita el EBS CSI driver) |
 | Firewall | Un SG por rol. Reglas como recursos `aws_vpc_security_group_{ingress,egress}_rule`. El tráfico interno usa `referenced_security_group_id`, no CIDR | Reglas auditables una a una e independientes del direccionamiento |
-| Coste | EC2 Spot con `max_price` parametrizable y `instance_interruption_behavior = "terminate"`. El output `estimated_cost_per_hour` se calcula con la configuración | Coste reducido para laboratorio |
+| Coste | EC2 Spot con `max_price` parametrizable y `instance_interruption_behavior = "terminate"`. El output `estimated_cost_per_hour` se calcula con la configuración y recuerda el CLB (0,028 USD/h + tráfico) | Coste reducido para laboratorio |
+| Entrada HTTP/HTTPS | Un Classic Load Balancer (CLB) público (`clb.tf`) creado por Terraform, en modo TCP: 80 → 30080 y 443 → 30443 en los dos workers. Su propio SG; la regla `worker_nodeport` solo admite ese SG | Una sola entrada para todas las apps. `terraform destroy` lo borra sin scripts. Classic y no NLB/ALB: la cuenta (plan Free) rechaza el NLB y el ALB exige dos subredes (probado el 2026-12-04). ⚠️ Comprobado con `validate` y `plan`, sin desplegar |
 | Ciclo de vida | `aws_ssm_parameter` con `ignore_changes = [value]` y bucket con `force_destroy = true` | `terraform destroy` limpia los parámetros que publican los nodos y el bucket. El `apply` no pisa los valores publicados |
 | Validación | `null_resource` ejecuta `wait-for-cluster.sh` (SSM, SSH y nodos Ready). El número de nodos esperado se calcula como `1 + length(aws_instance.worker)` | El `apply` solo termina bien con el clúster verificado y sin números duplicados |
 | Estado | Backend remoto en S3 | El estado no depende de un equipo local |
@@ -101,6 +102,7 @@ flowchart TB
         subgraph VPC["VPC · var.vpc_cidr_block"]
             IGW["Internet Gateway"]
             subgraph SUB["Subred pública · var.avail_zone"]
+                CLB["Classic LB público · SG clb<br/>80 → 30080 · 443 → 30443"]
                 CP["control-plane<br/>EC2 Spot · SG cp"]
                 W1["worker-1<br/>EC2 Spot · SG worker"]
                 W2["worker-2<br/>EC2 Spot · SG worker"]
@@ -111,10 +113,13 @@ flowchart TB
     DEV -->|"terraform apply"| STATE
     DEV -->|"aws_s3_object"| SCRIPTS
     DEV -->|"SSH 22 · API 6443"| IGW
-    DEV -->|"NodePort 30080 (ingress)"| IGW
+    DEV -->|"HTTP 80 · HTTPS 443 (ingress)"| IGW
+    IGW --> CLB
     IGW --> CP
     IGW --> W1
     IGW --> W2
+    CLB -->|"NodePort 30080/30443"| W1
+    CLB -->|"NodePort 30080/30443"| W2
     CP -->|"user_data: descarga"| SCRIPTS
     W1 -->|"user_data: descarga"| SCRIPTS
     W2 -->|"user_data: descarga"| SCRIPTS
@@ -169,7 +174,8 @@ terraform-bootcamp/
 ├── instances.tf                # AMI, key pair, EC2 control-plane y workers, parámetros SSM
 ├── locals.tf                   # scripts renderizados con templatefile() y nodos esperados
 ├── main.tf                     # provider (profile, region), VPC, subred, IGW, route tables
-├── outputs.tf                  # IPs, comandos SSH, estado de validación, coste estimado
+├── clb.tf                      # Classic Load Balancer público delante de ingress-nginx (80/443 → 30080/30443) y su SG
+├── outputs.tf                  # IPs, nombre DNS del CLB, comandos SSH, estado de validación, coste estimado
 ├── providers.tf                # versiones requeridas y backend S3
 ├── s3_scripts.tf               # bucket de scripts y aws_s3_object por script
 ├── security_group.tf           # SG control-plane y SG worker
@@ -291,7 +297,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 
    ```bash
    terraform init
-   terraform plan -out=tfplan      # esperado: Plan: 56 to add
+   terraform plan -out=tfplan      # esperado: Plan: 71 to add
    terraform apply tfplan
    ```
 
@@ -315,7 +321,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
    scripts/destroy.sh          # pide confirmación; con --yes no pregunta
    ```
 
-   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 56 destroyed`) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
+   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, ⚠️ calculado con el `plan`; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
 
    Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias y el barrido borra los discos huérfanos.
 
@@ -331,7 +337,7 @@ Guía completa paso a paso, con las salidas reales: **[docs/lab-k8s-mongodb-helm
 |---|---|---|
 | 2 | Deployment: aplicar, escalar, *rolling update*, `rollout undo`, autocuración | `k8s/01-nginx-deployment/nginx.yaml` (único manifiesto propio) |
 | 3 | Discos EBS dinámicos: StorageClass `gp3` por defecto, cifrada, `WaitForFirstConsumer`, `reclaimPolicy: Delete` | `k8s/aws-ebs-csi-driver/custom-values.yaml` (chart 2.68.1) |
-| 4 | Ingress expuesto por NodePort fijo 30080/30443 (sin balanceador) | `k8s/ingress-nginx/custom-values.yaml` (chart 4.15.1) |
+| 4 | Ingress en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/ingress-nginx/custom-values.yaml` (chart 4.15.1) y `clb.tf` |
 | 5-6 | MongoDB como StatefulSet de 3 réplicas (replica set `rs0`), un PVC de 1 GiB por réplica, *failover* y persistencia | `k8s/mongodb/custom-values.yaml` (chart 16.5.45) |
 | 7 | mongo-express detrás del Ingress, con login obligatorio | `k8s/mongo-express/custom-values.yaml` (chart 7.0.0) |
 | 8 | Destrucción sin huérfanos | `scripts/destroy.sh` (usa `scripts/k8s-teardown.sh`) |
@@ -340,7 +346,8 @@ Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**,
 
 ```mermaid
 flowchart LR
-    U["PC"] -->|"mongo-express.lab.local:30080"| NP["NodePort en cualquier worker"]
+    U["PC"] -->|"mongo-express.lab.local (80)"| CLB["Classic LB (Terraform)"]
+    CLB -->|"30080"| NP["NodePort en cualquier worker"]
     NP --> IC["ingress-nginx"] --> ME["mongo-express"] --> MH["mongodb-headless"]
     MH --> M0["mongodb-0"] --> D0[("EBS 1 GiB")]
     MH --> M1["mongodb-1"] --> D1[("EBS 1 GiB")]
@@ -411,7 +418,7 @@ Variables opcionales de `setup-kubeconfig.sh`: `K8S_CONTEXT` (`dev-k8s`), `SSH_K
 
 ## Endpoints / uso
 
-El servicio base es el propio clúster. El [laboratorio](#laboratorio-mongodb-con-helm) despliega además ingress-nginx y mongo-express, accesibles por NodePort.
+El servicio base es el propio clúster. El [laboratorio](#laboratorio-mongodb-con-helm) despliega además ingress-nginx y mongo-express, accesibles a través del CLB (`terraform output clb_dns_name`).
 
 ### Puertos expuestos (Security Groups)
 
@@ -420,7 +427,8 @@ El servicio base es el propio clúster. El [laboratorio](#laboratorio-mongodb-co
 | SSH al control-plane: `ec2-user@<CP_PUBLIC_IP>` | 22/tcp | `0.0.0.0/0` |
 | API Server: `https://<CP_PUBLIC_IP>:6443` | 6443/tcp | `0.0.0.0/0` y SG worker |
 | SSH a los workers: `ec2-user@<WORKER_PUBLIC_IP>` | 22/tcp | `0.0.0.0/0` |
-| NodePort: `<WORKER_PUBLIC_IP>:<30000-32767>` (ingress del laboratorio: 30080/30443) | 30000–32767/tcp | `0.0.0.0/0` (solo SG worker) |
+| HTTP/HTTPS del laboratorio: `http://<clb_dns_name>` | 80/tcp, 443/tcp | `0.0.0.0/0` (SG clb) |
+| NodePort de ingress-nginx en los workers | 30080/tcp, 30443/tcp | Solo SG clb (`worker_nodeport`). El resto de 30000–32767 queda cerrado |
 | kubelet | 10250/tcp | SG cp hacia CP y workers |
 | etcd | 2379–2380/tcp | SG cp (self) |
 | kube-proxy health | 10256/tcp | SG worker (self) |
@@ -595,7 +603,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | Severidad | Riesgo | Dónde | Mitigación propuesta |
 |---|---|---|---|
 | Alta (aceptado) | SSH (22) y API Server (6443) abiertos a `0.0.0.0/0` | `cp_ssh`, `worker_ssh`, `cp_k8s_api` | Decisión aceptada para el laboratorio (nodos temporales, IP doméstica dinámica, la API exige certificado de cliente). En un entorno permanente: CIDR de administración `/32`, VPN o SSM Session Manager (el rol ya incluye `AmazonSSMManagedInstanceCore`) |
-| Alta | NodePorts 30000–32767 abiertos a Internet: mongo-express (laboratorio) es accesible para cualquiera con la IP de un worker | `worker_nodeport` | Login obligatorio con contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: restringir el origen |
+| Media | mongo-express (laboratorio) es accesible desde Internet a través del CLB, por HTTP sin cifrar. Los NodePort ya solo admiten el SG del CLB | `clb.tf`, `clb_public` | Login obligatorio con contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: HTTPS en el Ingress y restringir el origen en `clb_public` |
 | Media | Imágenes `bitnamilegacy` e ingress-nginx sin parches de seguridad | `k8s/mongodb`, `k8s/ingress-nginx` | Solo laboratorio temporal |
 | Media | Nodos en subred pública con IP pública | `instances.tf`, `main.tf` | Subred privada con NAT, o acceso solo por SSM |
 | Media | Backend sin `encrypt` explícito (el bloqueo `use_lockfile` sí está activo). Nombre genérico que puede compartirse con otro proyecto | `providers.tf` | Activar cifrado; key específica del proyecto |

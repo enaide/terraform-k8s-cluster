@@ -101,15 +101,22 @@ resource "aws_vpc_security_group_ingress_rule" "worker_ssh" {
   tags              = { Name = "${var.env_prefix}-worker-ssh" }
 }
 
-# NodePorts para exposición de aplicaciones
+# NodePort de ingress-nginx (30080/30443): SOLO desde el CLB (clb.tf).
+# Ya no se abre el rango 30000-32767 a internet: nadie puede saltarse el CLB
+# entrando por la IP del worker, y un Service NodePort/LoadBalancer creado por
+# error no queda expuesto. Las apps usan ClusterIP y no necesitan regla.
+# En TCP el CLB abre él mismo la conexión al worker, así que el origen es el
+# CLB (su SG), también en los health checks.
 resource "aws_vpc_security_group_ingress_rule" "worker_nodeport" {
-  security_group_id = aws_security_group.k8s-sg-worker.id
-  description       = "NodePort Services - acceso a aplicaciones desde Internet (ingress-nginx 30080/30443)"
-  from_port         = 30000
-  to_port           = 32767
-  ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
-  tags              = { Name = "${var.env_prefix}-worker-nodeport" }
+  for_each = local.clb_ports
+
+  security_group_id            = aws_security_group.k8s-sg-worker.id
+  description                  = "ingress-nginx ${upper(each.key)} (NodePort ${each.value.node_port}) - solo desde el CLB"
+  from_port                    = each.value.node_port
+  to_port                      = each.value.node_port
+  ip_protocol                  = "tcp"
+  referenced_security_group_id = aws_security_group.k8s-sg-clb.id
+  tags                         = { Name = "${var.env_prefix}-worker-nodeport-${each.key}" }
 }
 
 # Kubelet API en Workers (El Control Plane le ordena ejecutar pods, logs, exec)

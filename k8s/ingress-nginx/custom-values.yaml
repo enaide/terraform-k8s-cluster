@@ -14,8 +14,9 @@
 #    v1.36.7, Calico v3.33.1 y kernel 6.12 (404 sin reglas y 200 con una regla
 #    Ingress, por los dos workers).
 #
-# Cómo se expone (sin balanceador de AWS: el clúster no tiene cloud provider):
-#   Internet → SG worker_nodeport (TCP 30000-32767, solo workers)
+# Cómo se expone (el Classic Load Balancer lo crea Terraform en clb.tf: el
+# clúster no tiene cloud provider, así que este Service no puede ser LoadBalancer):
+#   Internet → CLB 80/443 → SG worker_nodeport (30080/30443, solo desde el CLB)
 #            → NodePort 30080/30443 en CUALQUIER worker
 #            → pod del controlador → regla Ingress → Service de la app
 # ─────────────────────────────────────────────────────────────────────────────
@@ -26,8 +27,8 @@ controller:
   service:
     # NodePort, no LoadBalancer: un LoadBalancer se quedaría en <pending>.
     type: NodePort
-    # Puertos fijos (dentro del rango que abre la regla worker_nodeport) para
-    # no tener que buscarlos en cada despliegue.
+    # Puertos fijos: el CLB (clb.tf, local.clb_ports) y la regla
+    # worker_nodeport usan estos mismos números. Si los cambias, cámbialos allí.
     nodePorts:
       http: 30080
       https: 30443

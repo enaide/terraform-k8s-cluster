@@ -13,10 +13,11 @@
 | Rango de la VPC / subred | `10.0.0.0/16` / `10.0.1.0/24` | `terraform.tfvars` |
 | Salida a Internet | Ruta `0.0.0.0/0` → Internet Gateway, asociada a la subred | `aws_route_table.k8s-rtb` y `aws_route_table_association` en `main.tf` |
 | IP pública en los nodos | Sí, en los 3 | `associate_public_ip_address = true` en `instances.tf` |
-| Acceso desde mi PC | SSH (22), `kubectl` (6443) y navegador (NodePort 30080/30443) directos a la IP pública | `security_group_rules.tf` |
-| NAT Gateway, endpoints de VPC, balanceador | **No hay** | — |
+| Acceso desde mi PC | SSH (22) y `kubectl` (6443) directos a la IP pública. Navegador por el Classic Load Balancer (80/443), que entrega en el NodePort 30080/30443 de los workers | `security_group_rules.tf` y `clb.tf` |
+| Balanceador | Un Classic Load Balancer (CLB) público delante de ingress-nginx, en modo TCP (desde el 2026-12-04; ⚠️ sin desplegar todavía). No es NLB porque la cuenta, en plan Free, rechaza crearlo (`OperationNotPermitted`); el ALB sí se permite, pero exige dos subredes | `clb.tf` |
+| NAT Gateway, endpoints de VPC | **No hay** | — |
 
-**Por qué así:** coste y sencillez. Sin NAT Gateway ni balanceador no hay piezas que se paguen por hora aunque no se usen, y `terraform apply` → SSH → `kubectl` funciona sin intermediarios. El riesgo se limita con los Security Groups (solo los puertos necesarios), la API de Kubernetes exige certificado y mongo-express pide login.
+**Por qué así:** coste y sencillez. Sin NAT Gateway no hay piezas que se paguen por hora aunque no se usen, y `terraform apply` → SSH → `kubectl` funciona sin intermediarios. El CLB sí se paga por hora (0,028 USD/h en `eu-south-2`), pero lo crea y lo borra Terraform. El riesgo se limita con los Security Groups (solo los puertos necesarios), la API de Kubernetes exige certificado y mongo-express pide login.
 
 **El punto débil:** esos puertos están abiertos a `0.0.0.0/0` (todo Internet). El propio código lo advierte en `security_group_rules.tf`: en un entorno permanente hay que restringirlos.
 
@@ -34,7 +35,7 @@
 | Acceso a S3 y SSM | Por Internet | Por **endpoints de VPC**, sin salir de la red de AWS |
 | Mi acceso a los nodos | SSH directo a la IP pública | **SSM Session Manager** (los roles ya tienen `AmazonSSMManagedInstanceCore`), VPN o bastión |
 | `kubectl` | Puerto 6443 abierto a todo Internet | API privada, accesible por VPN/bastión, o restringida a mi IP (`/32`) |
-| Acceso a la aplicación web | NodePort 30080 en la IP de un worker | **Balanceador** (ALB/NLB) en la subred pública → nodos privados |
+| Acceso a la aplicación web | Classic Load Balancer público → NodePort 30080 de los workers (en subred pública) | **Balanceador** (ALB/NLB) en la subred pública → nodos privados |
 | Zonas de disponibilidad | 1 | 2 o 3 (una subred privada y una pública por zona) |
 | Control-plane | 1, Spot | 3 (alta disponibilidad), On-Demand |
 
@@ -47,7 +48,7 @@ Lista orientativa, de lo más sencillo a lo más complejo:
 3. **Añadir subredes privadas** (`aws_subnet`) y mover los nodos a ellas: `associate_public_ip_address = false`.
 4. **Añadir un NAT Gateway** (`aws_nat_gateway` + `aws_eip`) en la subred pública, y una tabla de rutas privada con `0.0.0.0/0` → NAT Gateway.
 5. **Añadir endpoints de VPC** (`aws_vpc_endpoint`) para S3 (tipo *Gateway*) y para SSM (tipo *Interface*), para que los nodos no salgan a Internet para eso.
-6. **Exponer la web con un balanceador** (`aws_lb`), o con el *cloud provider* de AWS para Kubernetes, que permite Services de tipo `LoadBalancer`. Hoy el clúster no lo tiene: por eso se usa NodePort.
+6. **Exponer la web con un balanceador** (`aws_lb`), o con el *cloud provider* de AWS para Kubernetes, que permite Services de tipo `LoadBalancer`. ✅ Hecho en parte: `clb.tf` crea un Classic Load Balancer con Terraform delante del NodePort de ingress-nginx. Falta que los nodos estén en subred privada (pasos 3-4). En producción, Classic no: AWS lo llama *"previous generation"* y pide migrar a uno actual. Lo normal es un **ALB** para webs y APIs HTTP/HTTPS (dos subredes en zonas distintas, como mínimo) o un **NLB** para TCP/UDP, IP fija o mucho rendimiento, con una cuenta en plan de pago.
 7. **Repartir en 2 o 3 zonas** y pasar a 3 control-planes.
 
 ## 4. Antes de hacerlo: coste

@@ -14,7 +14,7 @@
 #    (ME_CONFIG_BASICAUTH=false). ${VAR:?} para la orden si la variable está vacía.
 #
 # ⚠️ mongo-express está descontinuado: solo para pruebas.
-# Acceso: http://mongo-express.lab.local:30080 (IP de un worker en /etc/hosts).
+# Acceso: http://mongo-express.lab.local (IP del CLB en /etc/hosts: terraform output clb_hosts_hint).
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Los 3 miembros del replica set (Service headless "mongodb-headless").
