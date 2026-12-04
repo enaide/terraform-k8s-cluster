@@ -75,7 +75,7 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | Metadatos | `metadata_options` con `http_tokens = "required"` y `http_put_response_hop_limit = 2` | IMDSv2 obligatorio y accesible desde pods (lo necesita el EBS CSI driver) |
 | Firewall | Un SG por rol. Reglas como recursos `aws_vpc_security_group_{ingress,egress}_rule`. El tráfico interno usa `referenced_security_group_id`, no CIDR | Reglas auditables una a una e independientes del direccionamiento |
 | Coste | EC2 Spot con `max_price` parametrizable y `instance_interruption_behavior = "terminate"`. El output `estimated_cost_per_hour` se calcula con la configuración y recuerda el CLB (0,028 USD/h + tráfico) | Coste reducido para laboratorio |
-| Entrada HTTP/HTTPS | Un Classic Load Balancer (CLB) público (`clb.tf`) creado por Terraform, en modo TCP: 80 → 30080 y 443 → 30443 en los dos workers. Su propio SG; la regla `worker_nodeport` solo admite ese SG | Una sola entrada para todas las apps. `terraform destroy` lo borra sin scripts. Classic y no NLB/ALB: la cuenta (plan Free) rechaza el NLB y el ALB exige dos subredes (probado el 2026-12-04). ⚠️ Comprobado con `validate` y `plan`, sin desplegar |
+| Entrada HTTP/HTTPS | Un Classic Load Balancer (CLB) público (`clb.tf`) creado por Terraform, en modo TCP: 80 → 30080 y 443 → 30443 en los dos workers. Su propio SG; la regla `worker_nodeport` solo admite ese SG | Una sola entrada para todas las apps. `terraform destroy` lo borra sin scripts. Classic y no NLB/ALB: la cuenta (plan Free) rechaza el NLB y el ALB exige dos subredes (probado el 2026-12-04). Validado el 2026-12-04 en un despliegue real: workers `InService`, `404` por el 80 y el 443, NodePort directo bloqueado y `63 destroyed` |
 | Ciclo de vida | `aws_ssm_parameter` con `ignore_changes = [value]` y bucket con `force_destroy = true` | `terraform destroy` limpia los parámetros que publican los nodos y el bucket. El `apply` no pisa los valores publicados |
 | Validación | `null_resource` ejecuta `wait-for-cluster.sh` (SSM, SSH y nodos Ready). El número de nodos esperado se calcula como `1 + length(aws_instance.worker)` | El `apply` solo termina bien con el clúster verificado y sin números duplicados |
 | Estado | Backend remoto en S3 | El estado no depende de un equipo local |
@@ -297,7 +297,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 
    ```bash
    terraform init
-   terraform plan -out=tfplan      # esperado: Plan: 71 to add
+   terraform plan -out=tfplan      # esperado: Plan: 63 to add
    terraform apply tfplan
    ```
 
@@ -321,7 +321,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
    scripts/destroy.sh          # pide confirmación; con --yes no pregunta
    ```
 
-   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, ⚠️ calculado con el `plan`; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
+   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, validado el 2026-12-04; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
 
    Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias y el barrido borra los discos huérfanos.
 
