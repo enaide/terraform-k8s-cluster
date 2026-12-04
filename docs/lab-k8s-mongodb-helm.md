@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
-| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover), 7 (mongo-express) y 8 (destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover), 7 (mongo-express) y 8 (destrucción) no se han repetido con ellas. `scripts/destroy.sh` (paso 8, 2026-12-02) solo está validado sin clúster. **Desde el 2026-12-04 la entrada es un Classic Load Balancer (CLB)** creado por Terraform (`clb.tf`), en lugar de un NLB, porque la cuenta (plan Free) rechaza el NLB. Validado con un despliegue real el 2026-12-04: pasos 1.1-1.2 (`63 added`), 4.1-4.3 por el CLB y 8 (`destroy.sh`, `63 destroyed`). ⚠️ Los pasos 7.3 y 7.4 (mongo-express por el CLB) no se han repetido. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -33,7 +33,8 @@
 
 ```mermaid
 flowchart LR
-    U["Tu PC<br/>navegador / curl"] -->|"http://mongo-express.lab.local:30080"| SG["SG worker_nodeport<br/>TCP 30000-32767<br/>(solo workers)"]
+    U["Tu PC<br/>navegador / curl"] -->|"http://mongo-express.lab.local<br/>(puerto 80)"| CLB["Classic LB público<br/>(Terraform, clb.tf)<br/>80 → 30080 · 443 → 30443"]
+    CLB --> SG["SG worker_nodeport<br/>TCP 30080/30443<br/>solo desde el CLB"]
     SG --> NP["NodePort 30080<br/>en cualquier worker<br/>(kube-proxy)"]
     NP --> IC["Pod ingress-nginx"]
     IC -->|"regla Ingress<br/>host mongo-express.lab.local"| ME["Service + pod<br/>mongo-express"]
@@ -48,8 +49,11 @@ flowchart LR
 
 | Pieza | Por qué así |
 |---|---|
-| **NodePort, no LoadBalancer** | El clúster es kubeadm, sin *cloud provider* de AWS. Un Service `LoadBalancer` se quedaría en `<pending>`. Además, sin balanceador no hay coste extra ni recursos huérfanos |
-| **Entrada por un worker** | La regla `worker_nodeport` solo existe en el security group de los workers. Por la IP del control plane no responde (validado: *timeout*) |
+| **Classic Load Balancer creado por Terraform** | El clúster es kubeadm, sin *cloud provider* de AWS: un Service `LoadBalancer` se quedaría en `<pending>`. Por eso el balanceador lo crea Terraform (`clb.tf`) y `terraform destroy` lo borra, sin scripts ni huérfanos |
+| **Classic, no NLB ni ALB** | Probado el 2026-12-04 con esta cuenta (plan Free): el NLB lo rechaza AWS (`OperationNotPermitted: This AWS account currently does not support creating load balancers`); el ALB se permite, pero exige subredes en dos zonas y la VPC tiene una; el Classic se permite con una subred y trabaja en TCP. AWS lo llama *"previous generation"*: vale para el laboratorio, no para producción |
+| **Un solo CLB para todas las apps** | En modo TCP el CLB solo pasa el tráfico (no lee el nombre). Quien lee la cabecera `Host` y reparte a cada app es ingress-nginx. Las apps usan `ClusterIP` |
+| **ingress-nginx sigue en NodePort** | El CLB entrega en los puertos 30080/30443 de los dos workers. Abre él mismo la conexión, así que ingress-nginx ve la IP del CLB, no la de tu PC |
+| **Entrada solo por el CLB** | La regla `worker_nodeport` abre **solo** 30080 y 30443, y **solo** al security group del CLB. Un `curl` directo a `<IP_worker>:30080` ya no responde, y un Service `NodePort` creado por error no queda expuesto. Validado el 2026-12-04: `000` (*timeout*) en 30080, 30443 y 31000 de un worker |
 | **Cualquier worker sirve** | Con `externalTrafficPolicy: Cluster`, kube-proxy reenvía al pod del controlador aunque esté en el otro worker (validado: `404` por las dos IPs) |
 | **MongoDB nunca se expone** | Solo tiene Services `ClusterIP`. Desde internet solo se llega a la interfaz web, y con login |
 | **EBS CSI driver** | Sin *cloud provider*, Kubernetes no sabe crear discos en AWS. Este driver lo hace |
@@ -62,7 +66,9 @@ flowchart LR
 | 3 IPv4 públicas (0,005 c/u) | 0,0150 |
 | 3 discos raíz gp3 de 12 GB (0,088 USD/GB-mes) | 0,0043 |
 | 3 PVC gp3 de 1 GiB | 0,0004 |
-| **Total aproximado** | **≈ 0,113** (sesión de 5 h ≈ 0,57) |
+| Classic Load Balancer (`aws pricing`, 2026-12-04) | 0,0280 + tráfico (0,008 por GB, casi nada en el laboratorio) |
+| ⚠️ IPv4 públicas del CLB: `dig` devolvió **2** el 2026-12-04 (0,005 c/u; se supone que se cobran como las demás, sin comprobar) | 0,0100 |
+| **Total aproximado** | **≈ 0,151** (sesión de 5 h ≈ 0,76) |
 
 **Prerrequisitos** (en tu PC, dentro de `terraform-bootcamp/`):
 
@@ -104,6 +110,7 @@ Estos cambios **ya están en el repositorio**. Aquí se explica qué hacen y có
 |---|---|---|
 | `iam.tf` | `aws_iam_role_policy_attachment.worker_ebs_csi` → `AmazonEBSCSIDriverPolicyV2`, **solo en el rol de los workers** | El controlador del driver crea, adjunta y borra discos. Corre solo en los workers porque no tolera el *taint* del control plane. La política V2 solo puede gestionar volúmenes con `ebs.csi.aws.com/cluster=true`, así que no puede borrar los discos raíz |
 | `instances.tf` | `metadata_options` (IMDSv2 `required`, `http_put_response_hop_limit = 2`) en todas las instancias | Los pods del driver están a un salto de la máquina y necesitan el servicio de metadatos |
+| `clb.tf` y `security_group_rules.tf` | Classic Load Balancer público con listeners TCP 80 → 30080 y 443 → 30443 hacia los dos workers. La regla `worker_nodeport` solo abre 30080/30443 al security group del CLB | Una sola entrada para todas las apps, que Terraform crea y borra. Nadie puede saltarse el CLB entrando por la IP de un worker |
 | `variables.tf` / `terraform.tfvars` | `worker_instance_type = "c7i-flex.large"` (4 GB) | Con `t3.small` (2 GB) no caben con margen 3 MongoDB + ingress + driver. Validado con 4 GB: el worker más cargado pide 898 Mi y tiene 2656 Mi de límites (71 %) |
 
 > `c7i-flex.large` ya es el valor por defecto de `worker_instance_type` en `variables.tf`: no hace falta ponerlo en `terraform.tfvars`.
@@ -116,7 +123,7 @@ terraform plan -out=tfplan
 ```
 | Esperado | Si no |
 |---|---|
-| `Plan: 56 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado de un despliegue anterior: `terraform destroy` y vuelve a planificar |
+| `Plan: 63 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha + 7 del CLB: el balanceador, su SG, 4 reglas y la regla `worker_nodeport`, que pasa de 1 a 2; comprobado con `terraform plan` el 2026-12-04) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado de un despliegue anterior: `terraform destroy` y vuelve a planificar |
 
 **1.2 · Aplicar y conectar kubectl**
 ```bash
@@ -127,7 +134,8 @@ source scripts/setup-kubeconfig.sh
 ```
 | Esperado |
 |---|
-| `Apply complete! Resources: 56 added` y `✅ CLÚSTER LISTO` |
+| `Apply complete! Resources: 63 added` y `✅ CLÚSTER LISTO` (validado el 2026-12-04) |
+| `terraform output clb_dns_name` muestra `dev-k8s-clb-….eu-south-2.elb.amazonaws.com` |
 | 3 nodos `Ready` y contexto `* dev-k8s` |
 
 **1.3 · Comprobar IMDS** (opcional)
@@ -315,12 +323,12 @@ Valores: `k8s/ingress-nginx/custom-values.yaml`.
 
 > ⚠️ ingress-nginx **se retiró en marzo de 2026**: no habrá más parches de seguridad. Úsalo solo en este laboratorio temporal. Además, la 4.15.1 solo se probó oficialmente con Kubernetes 1.31–1.35. En este laboratorio funcionó con `v1.36.6` (2026-11-25) y, con las versiones actuales (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12), el 2026-12-01: pasos 4.1-4.3 y una regla Ingress real con `200` por los dos workers. Aun así, queda fuera de la matriz oficial.
 
-| Valor | Qué hace |
-|---|---|
-| `controller.service.type: NodePort` | Sin balanceador de AWS |
-| `nodePorts.http: 30080` / `https: 30443` | Puertos fijos dentro del rango que abre `worker_nodeport` (30000-32767). El rango NodePort de Kubernetes es el de serie, porque `kubeadm init` no lo cambia |
-| `externalTrafficPolicy: Cluster` | Cualquier worker acepta la petición y kube-proxy la reenvía |
-| `replicaCount: 1` y `resources` | Mínimo necesario |
+| Valor                                    | Qué hace                                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `controller.service.type: NodePort`      | El CLB de Terraform (`clb.tf`) envía a estos puertos. No es `LoadBalancer` porque el clúster no tiene *cloud provider*                                         |
+| `nodePorts.http: 30080` / `https: 30443` | Puertos fijos: `clb.tf` (`local.clb_ports`) y la regla `worker_nodeport` usan los mismos números. Si cambias uno, cambia los otros. El rango NodePort de Kubernetes es el de serie, porque `kubeadm init` no lo cambia |
+| `externalTrafficPolicy: Cluster`         | Cualquier worker acepta la petición y kube-proxy la reenvía                                                                                                 |
+| `replicaCount: 1` y `resources`          | Mínimo necesario                                                                                                                                            |
 
 **4.1 · Instalar**
 ```bash
@@ -338,20 +346,31 @@ kubectl get ingressclass
 |---|
 | `NodePort   …   80:30080/TCP,443:30443/TCP` e IngressClass `nginx` |
 
-**4.3 · Probar desde tu PC por los dos workers**
+**4.3 · Probar desde tu PC a través del CLB**
+
+> Validado por el CLB el 2026-12-04: antes de instalar ingress-nginx, los dos workers `OutOfService`; después, `InService`; `404` por el 80 y también por HTTPS (`curl -sk https://<CLB_DNS>/`); el cuerpo de la respuesta dice `nginx`; directo a un worker, `000` (*timeout*). El pod de ingress-nginx estaba en un solo worker y los dos salieron sanos.
+
+Comprueba que el CLB ve sanos a los dos workers. Hasta que instalas ingress-nginx (4.1) nadie escucha en el 30080, así que antes de ese paso salen `OutOfService`: es normal. El Classic usa la API antigua (`aws elb`, no `aws elbv2`).
+```bash
+aws elb describe-instance-health --profile dev --region eu-south-2 --load-balancer-name dev-k8s-clb --query "InstanceStates[].[InstanceId,State]" --output table
+```
+```bash
+terraform output -raw clb_dns_name; echo
+```
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://<CLB_DNS>/
+```
 ```bash
 terraform output worker_public_ips
 ```
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://<IP_worker_1>:30080/
+curl -s -o /dev/null -w "%{http_code}\n" --max-time 5 http://<IP_worker_1>:30080/
 ```
-```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://<IP_worker_2>:30080/
-```
-| Esperado (validado) | Por qué |
+| Esperado | Por qué |
 |---|---|
-| `404` por las **dos** IPs | Es la respuesta de nginx sin reglas: el controlador funciona. Responde también el worker que no tiene el pod |
-| Por la IP del **control plane**: sin respuesta (`000`, *timeout*) | Su security group no tiene regla NodePort. Es correcto |
+| Los dos workers `InService` (unos 30 s después de instalar ingress-nginx: 3 comprobaciones seguidas cada 10 s) | Con `externalTrafficPolicy: Cluster` responde también el worker que no tiene el pod |
+| `404` por el nombre del CLB, **sin** `:30080` | Es la respuesta de nginx sin reglas: el CLB recibe en el 80 y entrega en el 30080 |
+| Directo a un worker por `:30080`: `000` (*timeout*; con `curl -v`, `Connection timed out`) | La regla `worker_nodeport` solo acepta tráfico del CLB. Es correcto |
 
 ---
 
@@ -511,25 +530,28 @@ kubectl -n lab get secret mongo-express -o jsonpath='{.data.basic-auth-password}
 |---|---|
 | `Error from server (NotFound): secrets "mongo-express" not found` | mongo-express todavía no está instalado. Usa `echo "$ME_WEB_PASSWORD"` en la terminal del 7.1, o haz 7.2 primero |
 
-**7.3 · Probar con curl** (sustituye la IP por la de un worker)
+**7.3 · Probar con curl** (sustituye `<CLB_DNS>` por `terraform output -raw clb_dns_name`)
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" -H "Host: mongo-express.lab.local" http://<IP_worker>:30080/
+curl -s -o /dev/null -w "%{http_code}\n" -H "Host: mongo-express.lab.local" http://<CLB_DNS>/
 ```
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" -u "admin:$ME_WEB_PASSWORD" -H "Host: mongo-express.lab.local" http://<IP_worker>:30080/
+curl -s -o /dev/null -w "%{http_code}\n" -u "admin:$ME_WEB_PASSWORD" -H "Host: mongo-express.lab.local" http://<CLB_DNS>/
 ```
-| Esperado (validado por los dos workers) | Por qué |
+| Esperado (validado el 2026-11-25 por los workers; ⚠️ por el CLB sin validar) | Por qué |
 |---|---|
 | `401` sin login y `200` con login | El ingress envía por el host a mongo-express, y este exige autenticación |
 | Sin la cabecera `Host`: `404` | Ninguna regla Ingress coincide |
 
 **7.4 · Abrir en el navegador**
 
-Añade el nombre a tu `/etc/hosts` con la IP de un worker (cambia en cada despliegue):
+El navegador no deja poner la cabecera `Host` a mano: apunta el nombre a una IP del CLB en tu `/etc/hosts` (`dig` puede devolver varias: el 2026-12-04 salieron 2; vale cualquiera). ⚠️ El Classic no tiene IP fija: AWS puede cambiarla mientras existe (y cambia en cada despliegue). Si deja de cargar, repite `dig` y corrige la línea.
 ```bash
-echo "<IP_worker> mongo-express.lab.local" | sudo tee -a /etc/hosts
+dig +short <CLB_DNS>
 ```
-Abre `http://mongo-express.lab.local:30080`, entra con `admin` / tu contraseña y verás la base de datos `lab` con la colección `pruebas`.
+```bash
+echo "<IP_CLB> mongo-express.lab.local" | sudo tee -a /etc/hosts
+```
+Abre `http://mongo-express.lab.local` (sin `:30080`: el CLB escucha en el 80), entra con `admin` / tu contraseña y verás la base de datos `lab` con la colección `pruebas`.
 
 ---
 
@@ -562,9 +584,9 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 
 | Esperado | Si no |
 |---|---|
-| `Destroy complete! Resources: 56 destroyed.`, resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
+| `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
 
-> ⚠️ **Estado de la validación de `destroy.sh`** (2026-12-02): validados el caso sin clúster (estado vacío → salta ③ y el `destroy`, 0 instancias, barrido limpio, código `0`) y la parada en ① con un prefijo distinto. **Sin validar con un clúster vivo**: pasos ②-④ y el borrado de un huérfano real dentro del script. El borrado de huérfanos de `k8s-teardown.sh --sweep-only` sí está validado (con un huérfano simulado), y la fase de Kubernetes de `k8s-teardown.sh` también (~1 min 20 s: `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`).
+> ⚠️ **Estado de la validación de `destroy.sh`**: el 2026-12-04 se validó **con un clúster vivo** (solo ingress-nginx, sin MongoDB ni PVC): pasos ①-⑥ en ✅, `63 destroyed`, barrido limpio. El 2026-12-02 se validaron el caso sin clúster (estado vacío → salta ③ y el `destroy`, 0 instancias, barrido limpio, código `0`) y la parada en ① con un prefijo distinto. **Sin validar**: el script con MongoDB y discos EBS vivos, y el borrado de un huérfano real dentro del script. El borrado de huérfanos de `k8s-teardown.sh --sweep-only` sí está validado (con un huérfano simulado), y la fase de Kubernetes de `k8s-teardown.sh` también (~1 min 20 s: `✅ helm uninstall …` ×3, 3 `PVC … borrado`, `✅ Sin PVs de EBS`).
 
 **8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
@@ -584,7 +606,7 @@ kubectl config use-context minikube
 ```
 | Esperado | Si no |
 |---|---|
-| `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 56 destroyed.` | Si el primero termina con un código distinto de `0`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
+| `✅ Nada pendiente en AWS fuera de Terraform` tras el primer y el tercer comando, y `Destroy complete! Resources: 63 destroyed.` | Si el primero termina con un código distinto de `0`, **no** ejecutes `terraform destroy`: resuelve antes lo que indique. El barrido, sin terminal interactiva, no borra y devuelve `1`: repite con `--yes` |
 
 > **¿Y si ejecuté `terraform destroy` a mano, sin el script?** Los discos de MongoDB se quedan `available` y cobrando. Ejecuta `scripts/destroy.sh --yes`: ve el estado vacío, salta ③ y el `destroy`, comprueba que no quedan instancias y el barrido encuentra los discos por sus etiquetas y los borra.
 
@@ -601,8 +623,10 @@ kubectl config use-context minikube
 | `ImagePullBackOff` en MongoDB | Imagen `bitnami/…` en vez de `bitnamilegacy/…`, o versión del chart distinta de 16.5.45 | Usa exactamente el comando 5.1 con `--version 16.5.45` y el `custom-values.yaml` del repo |
 | Error `Original containers have been substituted…` que **detiene** la instalación | Alguna imagen no es de `bitnamilegacy` | Revisa que las 6 entradas de imagen del archivo de valores apunten a `bitnamilegacy` |
 | Pods de MongoDB en `Pending` por `Insufficient memory` | Workers de 2 GB | `worker_instance_type = "c7i-flex.large"` (paso 1) |
-| `curl` a `:30080` sin respuesta | IP del control plane, o IP antigua | Usa `terraform output worker_public_ips` |
-| `404` en mongo-express | Falta la cabecera `Host` o la línea de `/etc/hosts` | 7.3 / 7.4 |
+| `curl` a `<IP_worker>:30080` sin respuesta (`000`) | Es lo esperado: el NodePort solo acepta tráfico del CLB | Entra por el CLB: `terraform output -raw clb_dns_name` (puerto 80) |
+| `curl` al CLB: `Could not resolve host` | El nombre DNS de un balanceador recién creado puede tardar unos minutos en existir | Espera y repite |
+| `curl` al CLB sin respuesta, o workers `OutOfService` en 4.3 | ingress-nginx no está instalado o su pod no está listo, o los NodePort no coinciden con `clb.tf` | `kubectl -n ingress-nginx get pods,svc`: debe salir `80:30080/TCP,443:30443/TCP` |
+| `404` en mongo-express | Falta la cabecera `Host`, o la línea de `/etc/hosts` no apunta a una IP actual del CLB (puede cambiar) | 7.3 / 7.4 |
 | `503` en mongo-express | Pod de mongo-express no listo | `kubectl -n lab get pods`; `kubectl -n lab logs deploy/mongo-express` |
 | mongo-express no conecta | Contraseña de root mal pasada | Repite 7.1 y 7.2 en la misma terminal |
 | `secrets "mongo-express" not found` | Se pidió la contraseña web antes de instalar mongo-express (7.2) | Haz 7.2 primero o usa `echo "$ME_WEB_PASSWORD"` |
@@ -630,6 +654,7 @@ kubectl config use-context minikube
 | `scripts/destroy.sh` | Destrucción completa con controles entre pasos (paso 8) |
 | `scripts/k8s-teardown.sh` | Destrucción de lo que Terraform no controla (lo usa `destroy.sh`) |
 | `iam.tf`, `instances.tf`, `variables.tf` | Política EBS CSI, IMDS y tipo de worker |
+| `clb.tf`, `security_group_rules.tf`, `outputs.tf` | Classic Load Balancer público delante de ingress-nginx, regla `worker_nodeport` solo desde el CLB y salidas `clb_dns_name` / `clb_hosts_hint` |
 
 Cada `custom-values.yaml` lleva en su cabecera el chart, la versión fijada y el comando de instalación.
 
@@ -638,3 +663,4 @@ Cada `custom-values.yaml` lleva en su cabecera el chart, la versión fijada y el
 - [`bitnamilegacy/mongodb` en Docker Hub](https://hub.docker.com/r/bitnamilegacy/mongodb) · [Verificación de imágenes en los charts de Bitnami (issue 30850, citado en el propio chart)](https://github.com/bitnami/charts/issues/30850)
 - [Retirada de ingress-nginx (blog de Kubernetes)](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 - [Repositorio de charts `cowboysysop`](https://cowboysysop.github.io/charts/)
+- [Classic Load Balancer: introducción ("previous generation")](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/introduction.html) · [Health checks del Classic](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/elb-healthchecks.html) · [ALB: mínimo dos zonas](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html)

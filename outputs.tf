@@ -18,6 +18,16 @@ output "worker_private_ips" {
   description = "IPs privadas de los workers"
 }
 
+output "clb_dns_name" {
+  value       = aws_elb.k8s-clb.dns_name
+  description = "Nombre DNS del Classic Load Balancer: la única entrada HTTP/HTTPS al clúster (80 → 30080, 443 → 30443)"
+}
+
+output "clb_hosts_hint" {
+  value       = "IP del CLB para /etc/hosts: dig +short ${aws_elb.k8s-clb.dns_name}"
+  description = "Cómo obtener la IP del CLB (puede cambiar: AWS no garantiza IP fija en Classic)"
+}
+
 output "ssh_control_plane" {
   value       = "ssh -i ${var.private_key_location} ec2-user@${aws_instance.control_plane.public_ip}"
   description = "Comando SSH directo al control-plane"
@@ -38,7 +48,7 @@ output "estimated_cost_per_hour" {
   # Se calcula a partir de la configuración real. El precio Spot varía; aquí
   # se muestra el tope: spot_max_price × número de nodos.
   value = format(
-    "Spot: 1× %s + %d× %s · tope máx. $%.3f USD/h (%s USD/h por nodo)",
+    "Spot: 1× %s + %d× %s · tope máx. $%.3f USD/h (%s USD/h por nodo) · + CLB 0,028 USD/h + tráfico",
     var.cp_instance_type,
     length(aws_instance.worker),
     var.worker_instance_type,

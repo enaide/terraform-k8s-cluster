@@ -43,7 +43,7 @@ El naranja de Compute viene de la paleta. El resto son los colores oficiales de 
 |---|---|---|
 | Compute | `#ED7100` | `mxgraph.aws4.lambda_function`, `mxgraph.aws4.instance2` (EC2 genérica), `mxgraph.aws4.spot_instance` (EC2 **Spot**: usar este si la instancia es Spot, como los nodos del proyecto). `resourceIcon;resIcon=mxgraph.aws4.ec2` es el **servicio** EC2, no una máquina: no usarlo para instancias |
 | Storage | `#7AA116` | `mxgraph.aws4.bucket` (S3), `mxgraph.aws4.volume` (EBS) |
-| Networking | `#8C4FFF` | `mxgraph.aws4.internet_gateway` |
+| Networking | `#8C4FFF` | `mxgraph.aws4.internet_gateway`, `mxgraph.aws4.classic_load_balancer` (Classic LB; comprobado en un render el 2026-12-04). El balanceador va dentro de la caja roja de su propio SG, con el texto a la derecha (sección 6) |
 | Management & Governance | `#E7157B` | `mxgraph.aws4.parameter_store` (SSM) |
 | Security, Identity | `#DD344C` | `mxgraph.aws4.role` (IAM) |
 | General (usuario, equipo local) | `#232F3E` | `mxgraph.aws4.client` |
