@@ -510,7 +510,7 @@ terraform apply tfplan
 | Worker: `/healthz` del API | 30 × (hasta 5 s de `curl` + 5 s) | ~5 min |
 | Control-plane: socket de containerd | 30 × 5 s | 2,5 min |
 | Control-plane: `tigera-operator` | 24 × 15 s | 6 min |
-| Control-plane: API Server local | 30 × 5 s | 2,5 min |
+| Control-plane: API Server local | 30 × (hasta 5 s de `kubectl` + 5 s) | ~5 min |
 | `k8s-teardown.sh`: borrado de PVs de EBS | 10 s | `PV_WAIT_SECONDS` (300 s) |
 
 ## Comandos útiles

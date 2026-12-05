@@ -121,12 +121,12 @@ echo "[06-kubeadm-init] Installation CR aplicado"
 # ── Verificación del API Server ────────────────────────────────────────────
 echo "[06-kubeadm-init] Verificando respuesta local del API Server..."
 for i in $(seq 1 30); do
-  if kubectl get nodes &>/dev/null; then
+  if timeout 5 kubectl get nodes &>/dev/null; then
     echo "[06-kubeadm-init] API Server respondiendo a kubectl OK"
     break
   fi
   if [ "$i" -eq 30 ]; then
-    echo "[06-kubeadm-init] ERROR: API Server no respondió tras 2.5 minutos"
+    echo "[06-kubeadm-init] ERROR: API Server no respondió tras 30 intentos (unos 5 minutos como máximo)"
     exit 1
   fi
   echo "[06-kubeadm-init] Esperando API Server... ($i/30)"
