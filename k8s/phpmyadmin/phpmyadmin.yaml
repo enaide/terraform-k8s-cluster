@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# phpMyAdmin — interfaz web de MariaDB: Deployment + Service ClusterIP
+#
+# Imagen:   phpmyadmin:5.2.3 (oficial de Docker Hub, variante apache)  — fijada
+# Aplicar (DESPUÉS de MariaDB, paso 7 de la guía):
+#   kubectl --context dev-k8s apply -f k8s/phpmyadmin/phpmyadmin.yaml
+#   kubectl --context dev-k8s apply -f k8s/phpmyadmin/httproute.yaml
+#
+# Login: el de MariaDB (usuario "lab", contraseña del Secret "mariadb-lab").
+# Este archivo NO contiene contraseñas: phpMyAdmin las pide en su pantalla.
+#
+# ⚠️ Como el CLB es público, cualquiera con su nombre DNS llega a la pantalla
+#    de login. Por eso: solo HTTPS (httproute.yaml redirige el HTTP), usuario
+#    "lab" sin permisos fuera de su base de datos, contraseña aleatoria y
+#    clúster destruido al acabar cada sesión.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phpmyadmin
+  namespace: lab
+  labels:
+    app: phpmyadmin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phpmyadmin
+  template:
+    metadata:
+      labels:
+        app: phpmyadmin
+    spec:
+      containers:
+        - name: phpmyadmin
+          image: phpmyadmin:5.2.3
+          env:
+            # Service del primario que crea mariadb-operator: tras un failover
+            # el operador lo apunta al nuevo primario, así que phpMyAdmin
+            # sigue funcionando sin cambiar nada.
+            - name: PMA_HOST
+              value: mariadb-primary.lab.svc.cluster.local
+            - name: PMA_PORT
+              value: "3306"
+            # URL pública: el Gateway abre el HTTPS y habla HTTP con el pod;
+            # sin esto, phpMyAdmin podría generar enlaces http://.
+            - name: PMA_ABSOLUTE_URI
+              value: https://phpmyadmin.lab.local/
+          ports:
+            - name: http
+              protocol: TCP
+              containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phpmyadmin
+  namespace: lab
+  labels:
+    app: phpmyadmin
+spec:
+  selector:
+    app: phpmyadmin
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: http

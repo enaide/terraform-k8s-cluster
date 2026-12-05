@@ -43,7 +43,7 @@ git switch -c <tipo>/<descripcion-corta>
 
 - Cambia solo lo que dice el plan. Si descubres algo más que habría que tocar, anótalo para el resumen final; no lo arregles por tu cuenta.
 - Actualiza todos los datos repetidos que encontraste en el paso 1.
-- Si el cambio crea algo fuera de Terraform (releases, PVC, discos, Ingress), comprueba que `scripts/k8s-teardown.sh` sepa borrarlo.
+- Si el cambio crea algo fuera de Terraform (releases, PVC, discos, Gateway, HTTPRoute), comprueba que `scripts/k8s-teardown.sh` sepa borrarlo.
 
 ## 4. Validar
 

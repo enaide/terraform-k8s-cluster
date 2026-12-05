@@ -11,9 +11,11 @@
 #   3. scripts/k8s-teardown.sh --sweep-only  (clúster destruido: barrido AWS final)
 #
 # Fases:
-#   1. Kubernetes (si el contexto responde): desinstala las releases de Helm,
+#   1. Kubernetes (si el contexto responde): borra phpMyAdmin, sus rutas y el
+#      Gateway, desinstala las releases de Helm (MariaDB antes que su operador),
 #      borra los PVC de discos EBS, espera a que el driver borre los discos y
-#      desinstala el driver al final.
+#      desinstala el driver al final. Los CRD de Gateway API se quedan: no
+#      crean nada en AWS y desaparecen con el clúster.
 #   2. AWS (siempre): busca discos y snapshots con las etiquetas propias del
 #      driver (Project=<ENV_PREFIX>, ManagedBy=aws-ebs-csi-driver) y borra los
 #      que estén libres. Los discos raíz de Terraform no llevan esas etiquetas.
@@ -42,7 +44,8 @@ export AWS_REGION="${AWS_REGION:-eu-south-2}"
 PV_WAIT_SECONDS="${PV_WAIT_SECONDS:-300}"
 
 LAB_NS="lab"
-INGRESS_NS="ingress-nginx"
+GATEWAY_NS="nginx-gateway"
+OPERATOR_NS="mariadb-operator"
 CSI_NS="kube-system"
 CSI_DRIVER="ebs.csi.aws.com"
 TAG_MANAGED_BY="aws-ebs-csi-driver"
@@ -101,6 +104,19 @@ helm_uninstall() {
   fi
 }
 
+# Borra los objetos de un manifiesto de Gateway API solo si su tipo (CRD)
+# existe: si no, `kubectl delete -f` falla con "no matches for kind" y set -e
+# cortaría el script.
+delete_gateway_manifest() {
+  local file="$1" crd="$2" label="$3"
+  if ! k get crd "$crd" >/dev/null 2>&1; then
+    echo "  · $label: Gateway API no está instalado"
+    return 0
+  fi
+  k delete -f "$REPO_ROOT/$file" --ignore-not-found --timeout=120s >/dev/null
+  echo "  ✅ $label eliminado (si existía)"
+}
+
 # ── Fase 1: Kubernetes ───────────────────────────────────────────────────────
 
 phase_kubernetes() {
@@ -114,15 +130,20 @@ phase_kubernetes() {
   fi
 
   # 1. Aplicaciones (en orden inverso a la instalación)
-  if k -n "$LAB_NS" get ingress mongo-express >/dev/null 2>&1; then
-    k delete -f "$REPO_ROOT/k8s/mongo-express/ingress.yaml" --ignore-not-found >/dev/null
-    echo "  ✅ Regla Ingress de mongo-express eliminada"
-  else
-    echo "  · La regla Ingress de mongo-express no existe"
+  delete_gateway_manifest k8s/phpmyadmin/httproute.yaml httproutes.gateway.networking.k8s.io "Rutas HTTPRoute de phpMyAdmin"
+  if k get namespace "$LAB_NS" >/dev/null 2>&1; then
+    k delete -f "$REPO_ROOT/k8s/phpmyadmin/phpmyadmin.yaml" --ignore-not-found >/dev/null
+    echo "  ✅ phpMyAdmin eliminado (si existía)"
   fi
-  helm_uninstall "$LAB_NS" mongo-express
-  helm_uninstall "$LAB_NS" mongodb
-  helm_uninstall "$INGRESS_NS" ingress-nginx
+  # MariaDB antes que su operador: al borrar el recurso "MariaDB", el operador
+  # retira el StatefulSet. Sin operador, el borrado se quedaría atascado.
+  helm_uninstall "$LAB_NS" mariadb
+  helm_uninstall "$OPERATOR_NS" mariadb-operator
+  helm_uninstall "$OPERATOR_NS" mariadb-operator-crds
+  # El Gateway antes que NGINX Gateway Fabric: así el controlador retira el
+  # nginx y el Service NodePort que creó para él.
+  delete_gateway_manifest k8s/nginx-gateway-fabric/gateway.yaml gateways.gateway.networking.k8s.io "Gateway lab-gateway"
+  helm_uninstall "$GATEWAY_NS" ngf
   if k get namespace "$LAB_NS" >/dev/null 2>&1; then
     k delete -f "$REPO_ROOT/k8s/01-nginx-deployment/nginx.yaml" --ignore-not-found >/dev/null
     echo "  ✅ Deployment de prueba (nginx) eliminado"
@@ -188,7 +209,7 @@ phase_kubernetes() {
   fi
 
   # 6. Namespaces del laboratorio
-  for ns in "$LAB_NS" "$INGRESS_NS"; do
+  for ns in "$LAB_NS" "$GATEWAY_NS" "$OPERATOR_NS"; do
     if k get namespace "$ns" >/dev/null 2>&1; then
       k delete namespace "$ns" --ignore-not-found --timeout=120s >/dev/null && echo "  ✅ Namespace $ns eliminado"
     fi
