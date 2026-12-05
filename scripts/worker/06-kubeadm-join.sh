@@ -57,7 +57,7 @@ if [ "$READY" != "true" ]; then
 fi
 
 # Validar formato del join command
-if ! echo "$JOIN_CMD" | grep -qE "^kubeadm join .+ --token .+ --discovery-token-ca-cert-hash"; then
+if ! grep -qE "^kubeadm join .+ --token .+ --discovery-token-ca-cert-hash" < <(printf '%s\n' "$JOIN_CMD"); then
   echo "[06-kubeadm-join] ERROR: join command con formato inesperado"
   echo "[06-kubeadm-join] Valor recibido: $JOIN_CMD"
   exit 1
@@ -67,7 +67,7 @@ echo "[06-kubeadm-join] Formato del join command validado"
 # CP_ENDPOINT (IP:puerto) ya se extrajo y validó en el bucle de espera
 echo "[06-kubeadm-join] Verificando conectividad HTTP/2 con el API Server en https://$CP_ENDPOINT/healthz..."
 for i in $(seq 1 30); do
-  if curl -k -s "https://$CP_ENDPOINT/healthz" | grep -q "ok"; then
+  if grep -q "ok" < <(curl -k -s "https://$CP_ENDPOINT/healthz"); then
     echo "[06-kubeadm-join] Conexión exitosa con el API Server (intento $i)"
     break
   fi

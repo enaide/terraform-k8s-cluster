@@ -79,9 +79,7 @@ SC=$(ls ~/.vscode/extensions/timonwong.shellcheck-*/binaries/linux/x64/shellchec
     - SC2154 en las plantillas (variables de `templatefile()`);
     - SC2329 (funciones de `trap`);
     - SC2317, SC2029, SC2001 y SC2269.
-  - **Pendientes de decidir:**
-    - SC2034 (`line` sin usar en `k8s-teardown.sh`): se quita solo si se toca ese script por otro motivo;
-    - SC2337 (`grep -q` en tuberías con `pipefail`).
+  - **Pendiente de decidir:** SC2034 (`line` sin usar en `k8s-teardown.sh`): se quita solo si se toca ese script por otro motivo.
 - **Si el cambio toca Helm:** `helm template` con el `custom-values.yaml` y la versión fijada del chart.
 - **En la descripción del PR:**
   - qué se probó y con qué salida;
