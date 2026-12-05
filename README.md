@@ -507,7 +507,7 @@ terraform apply tfplan
 | `wait-for-cluster.sh`, fase 2 (SSH) | 20 × 10 s | 200 s |
 | `wait-for-cluster.sh`, fase 3 (nodos Ready) | 30 × 10 s | 5 min |
 | Worker: `cp-ready` y `join-command` vigente en SSM | 40 × 30 s | 20 min |
-| Worker: `/healthz` del API | 30 × 5 s | 2,5 min |
+| Worker: `/healthz` del API | 30 × (hasta 5 s de `curl` + 5 s) | ~5 min |
 | Control-plane: socket de containerd | 30 × 5 s | 2,5 min |
 | Control-plane: `tigera-operator` | 24 × 15 s | 6 min |
 | Control-plane: API Server local | 30 × 5 s | 2,5 min |

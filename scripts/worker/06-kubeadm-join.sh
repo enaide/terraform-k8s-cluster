@@ -67,12 +67,12 @@ echo "[06-kubeadm-join] Formato del join command validado"
 # CP_ENDPOINT (IP:puerto) ya se extrajo y validó en el bucle de espera
 echo "[06-kubeadm-join] Verificando conectividad HTTP/2 con el API Server en https://$CP_ENDPOINT/healthz..."
 for i in $(seq 1 30); do
-  if grep -q "ok" < <(curl -k -s "https://$CP_ENDPOINT/healthz"); then
+  if grep -q "ok" < <(curl -k -s --max-time 5 "https://$CP_ENDPOINT/healthz"); then
     echo "[06-kubeadm-join] Conexión exitosa con el API Server (intento $i)"
     break
   fi
   if [ "$i" -eq 30 ]; then
-    echo "[06-kubeadm-join] ERROR: No se pudo establecer conexión HTTP/2 con https://$CP_ENDPOINT/healthz tras 2.5 minutos"
+    echo "[06-kubeadm-join] ERROR: No se pudo establecer conexión HTTP/2 con https://$CP_ENDPOINT/healthz tras 30 intentos (unos 5 minutos como máximo)"
     exit 1
   fi
   echo "[06-kubeadm-join] API Server sin respuesta aún, reintentando en 5s... ($i/30)"
