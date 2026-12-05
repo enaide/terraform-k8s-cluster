@@ -189,11 +189,13 @@ terraform-bootcamp/
 │   ├── paleta-estilos.drawio           # paleta de formas y colores de los diagramas
 │   └── notas-red-produccion.md         # qué cambiaría para simular una red de producción
 ├── k8s/
-│   ├── 01-nginx-deployment/nginx.yaml        # único manifiesto propio (Deployment de prueba)
+│   ├── 01-nginx-deployment/nginx.yaml        # manifiesto propio (Deployment de prueba)
 │   ├── aws-ebs-csi-driver/custom-values.yaml # driver EBS + StorageClass gp3
 │   ├── ingress-nginx/custom-values.yaml      # NodePort 30080/30443
 │   ├── mongodb/custom-values.yaml            # replica set de 3, imágenes bitnamilegacy
-│   └── mongo-express/custom-values.yaml      # interfaz web con login e Ingress
+│   └── mongo-express/
+│       ├── custom-values.yaml                # interfaz web con login (Ingress desactivado en el chart)
+│       └── ingress.yaml                      # regla Ingress, separada del chart
 └── scripts/
     ├── bootstrap.sh.tpl        # user_data: descarga de S3 y lanzamiento de init.sh
     ├── init.sh                 # orquestador de fases con logs
@@ -252,7 +254,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 | ingress-nginx | chart `4.15.1` (controlador `v1.15.1`) | Probado solo con Kubernetes 1.31–1.35. Repositorio archivado el 2026-03-24: sin más versiones ni parches ([GitHub](https://github.com/kubernetes/ingress-nginx)) | ⚠️ Fuera de la matriz oficial. Validado en el laboratorio con las versiones actuales el 2026-12-01 (`404` sin reglas y `200` con una regla Ingress, por los dos workers). Sustituirlo es un [próximo paso](#limitaciones-conocidas-y-próximos-pasos) |
 | MongoDB (Bitnami) / mongo-express | chart `16.5.45` / chart `7.0.0` | Imágenes `bitnamilegacy` congeladas, sin parches | ⚠️ Solo laboratorio. Sin matriz de compatibilidad revisada |
 
-> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). Ese mismo día se validaron la entrada por el Classic Load Balancer (paso 4) y la destrucción con clúster vivo (8, `63 destroyed`), esta última solo con ingress-nginx. ⚠️ La persistencia y el failover (6.3-6.6), mongo-express (7) y la destrucción con MongoDB y sus discos (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
+> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). Ese mismo día se validaron la entrada por el Classic Load Balancer (paso 4) y la destrucción con clúster vivo (8, `63 destroyed`), esta última solo con ingress-nginx. El 2026-12-05 se validaron mongo-express por el CLB (7.1-7.3), con la regla Ingress en `k8s/mongo-express/ingress.yaml`, y `k8s-teardown.sh` con MongoDB y sus 3 discos (`✅ Nada pendiente en AWS fuera de Terraform`). ⚠️ La persistencia y el failover (6.3-6.6), el paso 7.4 (navegador) y `destroy.sh` completo con MongoDB y sus discos (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
 
 ## Inicio rápido
 
@@ -335,11 +337,11 @@ Guía completa paso a paso, con las salidas reales: **[docs/lab-k8s-mongodb-helm
 
 | Paso | Qué se practica | Archivo |
 |---|---|---|
-| 2 | Deployment: aplicar, escalar, *rolling update*, `rollout undo`, autocuración | `k8s/01-nginx-deployment/nginx.yaml` (único manifiesto propio) |
+| 2 | Deployment: aplicar, escalar, *rolling update*, `rollout undo`, autocuración | `k8s/01-nginx-deployment/nginx.yaml` (manifiesto propio) |
 | 3 | Discos EBS dinámicos: StorageClass `gp3` por defecto, cifrada, `WaitForFirstConsumer`, `reclaimPolicy: Delete` | `k8s/aws-ebs-csi-driver/custom-values.yaml` (chart 2.68.1) |
 | 4 | Ingress en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/ingress-nginx/custom-values.yaml` (chart 4.15.1) y `clb.tf` |
 | 5-6 | MongoDB como StatefulSet de 3 réplicas (replica set `rs0`), un PVC de 1 GiB por réplica, *failover* y persistencia | `k8s/mongodb/custom-values.yaml` (chart 16.5.45) |
-| 7 | mongo-express detrás del Ingress, con login obligatorio | `k8s/mongo-express/custom-values.yaml` (chart 7.0.0) |
+| 7 | mongo-express detrás del Ingress, con login obligatorio | `k8s/mongo-express/custom-values.yaml` (chart 7.0.0) y `k8s/mongo-express/ingress.yaml` (regla Ingress aparte) |
 | 8 | Destrucción sin huérfanos | `scripts/destroy.sh` (usa `scripts/k8s-teardown.sh`) |
 
 Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas**: MongoDB genera la suya en un Secret y mongo-express la recibe con `--set`.

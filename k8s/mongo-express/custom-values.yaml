@@ -9,6 +9,8 @@
 #     -f k8s/mongo-express/custom-values.yaml \
 #     --set mongodbAdminPassword="${MONGODB_ROOT_PASSWORD:?vacía}" \
 #     --set basicAuthPassword="${ME_WEB_PASSWORD:?vacía}"
+# Después, la regla Ingress (archivo aparte):
+#   kubectl --context dev-k8s apply -f k8s/mongo-express/ingress.yaml
 #
 # ⚠️ Si basicAuthPassword llega vacía, el chart DESACTIVA el login sin avisar
 #    (ME_CONFIG_BASICAUTH=false). ${VAR:?} para la orden si la variable está vacía.
@@ -16,6 +18,14 @@
 # ⚠️ mongo-express está descontinuado: solo para pruebas.
 # Acceso: http://mongo-express.lab.local (IP del CLB en /etc/hosts: terraform output clb_hosts_hint).
 # ─────────────────────────────────────────────────────────────────────────────
+
+# Nombre fijo para los recursos del chart (Service, Deployment, Secret…).
+# Sin esto, el chart los llama según el nombre de la release de Helm y, si
+# alguien la instala con otro nombre (p. ej. "mi-web"), el Service pasa a
+# llamarse "mi-web-mongo-express" y la regla Ingress deja de encontrarlo.
+# ⚠️ k8s/mongo-express/ingress.yaml apunta a este nombre
+#    (backend.service.name): si lo cambias, cámbialo también allí.
+fullnameOverride: mongo-express
 
 # Los 3 miembros del replica set (Service headless "mongodb-headless").
 # El chart arma: mongodb://root:<pass>@<mongodbServer>:<mongodbPort>/
@@ -30,14 +40,11 @@ mongodbAdminUsername: root
 # Imprescindible: el rango NodePort está abierto a internet.
 basicAuthUsername: admin
 
+# La regla Ingress NO la crea el chart: está en k8s/mongo-express/ingress.yaml
+# y se aplica con kubectl después de instalar el chart (paso 7.2 de la guía).
+# ⚠️ No la actives aquí: habría dos dueños del mismo Ingress "mongo-express".
 ingress:
-  enabled: true
-  ingressClassName: nginx
-  pathType: Prefix
-  hosts:
-    - host: mongo-express.lab.local
-      paths:
-        - /
+  enabled: false
 
 resources:
   requests:
