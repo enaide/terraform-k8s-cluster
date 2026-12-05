@@ -10,8 +10,8 @@ Laboratorio de aprendizaje (nivel inicial-medio) de un clúster Kubernetes con k
 - **3 nodos EC2 Spot:** 1 control-plane y 2 workers.
 - **Arranque de los nodos:** scripts en S3 y coordinación entre nodos por SSM Parameter Store.
 - **Red del clúster:** Calico con VXLAN.
-- **Entrada:** un Classic Load Balancer delante de ingress-nginx.
-- **Laboratorio con Helm:** MongoDB, mongo-express y el EBS CSI driver.
+- **Entrada:** un Classic Load Balancer delante de un Gateway (Gateway API v1.6.3 con NGINX Gateway Fabric).
+- **Laboratorio con Helm:** MariaDB 12.3 LTS (mariadb-operator), phpMyAdmin y el EBS CSI driver.
 
 Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nada avanzado salvo que haga falta.
 
@@ -22,7 +22,7 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
 - **Contexto de kubectl:** `dev-k8s`. Lo configura `scripts/setup-kubeconfig.sh` y convive con minikube.
 - **Cuenta AWS en plan Free:** no permite NLB y un ALB exige dos subredes. Por eso se usa un **Classic LB** (`clb.tf`). No propongas NLB ni ALB sin avisar de esto.
 - **Firewall de los workers:**
-  - el NodePort de ingress-nginx (30080/30443) solo acepta tráfico del SG del CLB (regla `worker_nodeport`);
+  - el NodePort del Gateway (30080/30443) solo acepta tráfico del SG del CLB (regla `worker_nodeport`);
   - el rango 30000-32767 está cerrado.
 - **Cluster apagado:** el clúster normalmente está destruido. Crearlo cuesta dinero (Spot + CLB): no lo levantes sin pedirlo.
 
@@ -35,7 +35,7 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
 | Plantillas con variables de Terraform | `05-kubernetes.sh` y los dos `06-*.sh` (usan `${var}` de `templatefile()`) |
 | Scripts locales | `wait-for-cluster.sh`, `setup-kubeconfig.sh`, `k8s-teardown.sh`, `destroy.sh` |
 | Valores de Helm | `k8s/<chart>/custom-values.yaml`. La cabecera de cada uno lleva el chart, la versión fijada y el comando de instalación |
-| Guía del laboratorio | `docs/lab-k8s-mongodb-helm.md` |
+| Guía del laboratorio | `docs/lab-k8s-mariadb-gateway.md` |
 | Diagramas | `docs/arquitectura-infraestructura.drawio`. **Antes de dibujar, lee `docs/guia-estilos-diagramas.md` y `docs/paleta-estilos.drawio`** |
 
 ## Reglas de trabajo (obligatorias)
@@ -46,7 +46,7 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
    - Solo fusiona Claude cuando el usuario le encarga el flujo completo de ese PR.
    - Después: `git switch main && git pull --ff-only --prune` y borrar la rama local. El rebase cambia los identificadores de los commits: usa `git branch -D` solo si `git diff <rama> main` sale vacío.
 4. **No subas** `.vscode/`, `terraform.tfvars`, `*.tfstate`, `tfplan`, `RUNBOOK-k8s-lab.md` ni `docs/guia-flujo-git-pr-roles.md` (están en `.gitignore`; son locales).
-5. **Contraseñas:** nunca en archivos. MongoDB la genera en un Secret y mongo-express la recibe con `--set`.
+5. **Contraseñas y claves:** nunca en archivos. mariadb-operator genera las de MariaDB en Secrets (`generate: true`), phpMyAdmin las pide en su login y la clave TLS del Gateway se crea con `openssl` + `kubectl` (paso 4.3 de la guía).
 6. **No inventes:**
    - todo dato sale de los archivos o de la salida real de un comando;
    - lo no comprobado se marca con ⚠️;
@@ -62,7 +62,7 @@ El README y la guía repiten datos en varios sitios. Si cambias uno, busca y act
 - **Versiones:** tablas *Componentes*, *Requisitos* y *Versiones y compatibilidad* del README, más la cabecera del `custom-values.yaml` correspondiente.
 - **Estructura del repositorio:** el árbol del README, si añades o mueves archivos.
 - **Estado de validación:** el bloque de notas bajo *Versiones y compatibilidad* y el aviso inicial de la guía del laboratorio.
-- **Scripts de destrucción:** si un cambio crea algo fuera de Terraform (releases, PVC, discos, Ingress), `scripts/k8s-teardown.sh` debe saber borrarlo.
+- **Scripts de destrucción:** si un cambio crea algo fuera de Terraform (releases, PVC, discos, Gateway, HTTPRoute), `scripts/k8s-teardown.sh` debe saber borrarlo.
 
 ## Validación antes de cada PR
 

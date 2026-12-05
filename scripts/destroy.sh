@@ -2,7 +2,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # destroy.sh — Destruye el laboratorio completo, paso a paso y con controles.
 #
-# Es el paso 8 de docs/lab-k8s-mongodb-helm.md. Cada paso solo empieza si el
+# Es el paso 8 de docs/lab-k8s-mariadb-gateway.md. Cada paso solo empieza si el
 # anterior terminó bien:
 #   ① Configuración: prefijo y región de las etiquetas de los discos
 #      (k8s/aws-ebs-csi-driver/custom-values.yaml), comparados con Terraform
@@ -32,7 +32,7 @@ set -euo pipefail
 
 K8S_CONTEXT="${K8S_CONTEXT:-dev-k8s}"
 AWS_PROFILE="${AWS_PROFILE:-dev}"
-LAB_HOST="mongo-express.lab.local"
+LAB_HOST="phpmyadmin.lab.local"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"

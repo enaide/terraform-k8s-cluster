@@ -101,7 +101,7 @@ resource "aws_vpc_security_group_ingress_rule" "worker_ssh" {
   tags              = { Name = "${var.env_prefix}-worker-ssh" }
 }
 
-# NodePort de ingress-nginx (30080/30443): SOLO desde el CLB (clb.tf).
+# NodePort del Gateway (30080/30443): SOLO desde el CLB (clb.tf).
 # Ya no se abre el rango 30000-32767 a internet: nadie puede saltarse el CLB
 # entrando por la IP del worker, y un Service NodePort/LoadBalancer creado por
 # error no queda expuesto. Las apps usan ClusterIP y no necesitan regla.
@@ -111,7 +111,7 @@ resource "aws_vpc_security_group_ingress_rule" "worker_nodeport" {
   for_each = local.clb_ports
 
   security_group_id            = aws_security_group.k8s-sg-worker.id
-  description                  = "ingress-nginx ${upper(each.key)} (NodePort ${each.value.node_port}) - solo desde el CLB"
+  description                  = "Gateway ${upper(each.key)} (NodePort ${each.value.node_port}) - solo desde el CLB"
   from_port                    = each.value.node_port
   to_port                      = each.value.node_port
   ip_protocol                  = "tcp"

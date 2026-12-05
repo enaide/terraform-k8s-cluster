@@ -11,7 +11,7 @@
 # Por qué hace falta: el clúster es kubeadm sobre EC2 (sin cloud provider de
 # AWS). Sin este driver, Kubernetes no puede crear discos EBS para los PVC.
 # Permisos: política AmazonEBSCSIDriverPolicyV2 en el rol de los workers (iam.tf).
-# Ver docs/lab-k8s-mongodb-helm.md
+# Ver docs/lab-k8s-mariadb-gateway.md
 #
 # ⚠️ "eu-south-2" y "dev-k8s" están fijos aquí: deben coincidir con aws_region
 # y env_prefix de terraform.tfvars. Si no, scripts/k8s-teardown.sh no encuentra

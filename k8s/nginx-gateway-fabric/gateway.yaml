@@ -1,0 +1,57 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Gateway del laboratorio (Gateway API v1, canal Standard)
+#
+# Aplicar (DESPUÉS de instalar NGINX Gateway Fabric y de crear el Secret TLS,
+# paso 4 de la guía):
+#   kubectl --context dev-k8s apply -f k8s/nginx-gateway-fabric/gateway.yaml
+#
+# Qué es: la "puerta de entrada" del clúster. Dice en qué puertos se escucha y
+# qué namespaces pueden colgar rutas (HTTPRoute) de ella. Al aplicarlo, NGINX
+# Gateway Fabric crea el Deployment y el Service "lab-gateway-nginx" en este
+# mismo namespace, con los NodePort de custom-values.yaml.
+#
+# Reparto de papeles (la idea central de Gateway API):
+#   GatewayClass "nginx"  → qué programa atiende el tráfico (lo crea el chart)
+#   Gateway "lab-gateway" → puertos y certificados (este archivo, el operador)
+#   HTTPRoute             → a qué Service va cada host/ruta (cada app el suyo)
+#
+# ⚠️ Los listeners 80 y 443 corresponden a los NodePort 30080/30443
+#    (nginx.service.nodePorts, listenerPort). Si cambias uno, cambia el otro.
+# ⚠️ El listener https necesita el Secret TLS "lab-gateway-tls" en este
+#    namespace. No está en el repositorio (contiene una clave privada): se crea
+#    con openssl + kubectl en el paso 4 de la guía. Sin él, el listener https
+#    queda sin programar y el 443 no responde.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: lab-gateway
+  namespace: nginx-gateway
+spec:
+  gatewayClassName: nginx
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          # Solo las rutas del namespace "lab" (no cualquier namespace).
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: lab
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        # El Gateway abre el HTTPS (terminación TLS) y habla HTTP con la app.
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: lab-gateway-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: lab

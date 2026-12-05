@@ -1,0 +1,60 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# phpMyAdmin — rutas HTTPRoute (Gateway API v1, canal Standard)
+#
+# Aplicar (DESPUÉS de phpmyadmin.yaml, paso 7 de la guía):
+#   kubectl --context dev-k8s apply -f k8s/phpmyadmin/httproute.yaml
+#
+# Dos rutas colgadas del Gateway "lab-gateway" (namespace nginx-gateway):
+#   phpmyadmin-redirect → listener http (80):  301 a https://
+#   phpmyadmin          → listener https (443): Service phpmyadmin:80
+# Las dos solo para el host phpmyadmin.lab.local: sin esa cabecera Host, el
+# Gateway responde 404 (ninguna ruta coincide).
+#
+# Tráfico:
+#   CLB 443 → NodePort 30443 → nginx del Gateway (abre el TLS) → ESTA ruta
+#           → Service phpmyadmin:80 → pod phpmyadmin → mariadb-primary:3306
+#
+# ⚠️ Depende de: Gateway "lab-gateway" con listeners "http" y "https"
+#    (k8s/nginx-gateway-fabric/gateway.yaml) y Service "phpmyadmin"
+#    (k8s/phpmyadmin/phpmyadmin.yaml). Si cambias un nombre, cambia el otro.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: phpmyadmin-redirect
+  namespace: lab
+spec:
+  parentRefs:
+    - name: lab-gateway
+      namespace: nginx-gateway
+      sectionName: http
+  hostnames:
+    - phpmyadmin.lab.local
+  rules:
+    - filters:
+        # Nunca se envía la contraseña por HTTP sin cifrar.
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: phpmyadmin
+  namespace: lab
+spec:
+  parentRefs:
+    - name: lab-gateway
+      namespace: nginx-gateway
+      sectionName: https
+  hostnames:
+    - phpmyadmin.lab.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: phpmyadmin
+          port: 80
