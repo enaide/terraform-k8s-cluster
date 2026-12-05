@@ -60,9 +60,11 @@ Azul `#2875E2` con borde blanco. Los `points=[…]` son los puntos de conexión 
 
 Valores de `prIcon` **comprobados en un render** (2026-11-30):
 
-| Funcionan | `node`, `pod`, `svc`, `ing`, `pvc`, `pv`, `sc`, `ns`, `deploy`, `sts`, `ds`, `rs`, `secret`, `cm`, `sa`, `ep`, `etcd`, `api`, `c_role`, `group`, `user` |
+| Funcionan | `node`, `pod`, `svc`, `ing`, `pvc`, `pv`, `sc`, `ns`, `deploy`, `sts`, `ds`, `rs`, `secret`, `cm`, `sa`, `ep`, `etcd`, `api`, `c_role`, `group`, `user`; y desde el 2026-12-05 `crd`, `netpol`, `job`, `crb` |
 |---|---|
-| **No existen** (salen vacíos) | `master`, `k8s`, `kubernetes` |
+| **No existen** (salen vacíos) | `master`, `k8s`, `kubernetes`, `gw`, `route` (comprobado el 2026-12-05) |
+
+**Recursos de Gateway API** (`Gateway`, `HTTPRoute`): no tienen icono propio. Se usa `prIcon=crd` (una pieza de puzle, el icono genérico de los recursos que añade un CRD) y el tipo va en el nivel 1 de la etiqueta (`GATEWAY`, `HTTPROUTE`). Aprobado en el diagrama de referencia el 2026-12-05.
 
 **Logo de Kubernetes** (para el clúster), comprobado: `image;sketch=0;aspect=fixed;html=1;points=[];image=img/lib/mscae/Kubernetes.svg;`
 
@@ -78,13 +80,13 @@ Cada grupo de Kubernetes lleva su icono **arriba a la izquierda**, como los grup
 
 - El icono va en `(x del grupo + 9, y del grupo + 6)`, sin etiqueta (`kubernetesLabel=0`).
 - El grupo lleva `spacingLeft=40;spacingTop=7;` para que el título empiece después del icono.
-- El texto del icono pequeño (`deploy`, `ns`…) ya dice qué es; el título dice **cuál**: `Deployment<br>mongo-express`.
+- El texto del icono pequeño (`deploy`, `ns`…) ya dice qué es; el título dice **cuál**: `Deployment<br>phpmyadmin`.
 
 ### Nivel de detalle (página «Laboratorio Kubernetes»)
 - **Cargas de trabajo como grupo** (Deployment, StatefulSet) con sus pods dentro, cuando están en el camino de la petición.
-- **Cargas de trabajo como icono suelto** (`deploy`, `ds`) cuando solo prestan un servicio de fondo (EBS CSI driver).
+- **Cargas de trabajo como icono suelto** (`deploy`, `ds`) cuando solo prestan un servicio de fondo: EBS CSI driver y los controladores (`ngf-nginx-gateway-fabric`, `mariadb-operator`), que crean o configuran otras cargas (flecha discontinua `crea y configura`, `crea y vigila`).
 - **Cadena de almacenamiento completa:** pod → PVC → PV → disco EBS. Los PV y la StorageClass no tienen namespace: van dentro del clúster pero fuera de los namespaces.
-- **Secrets** en discontinua hacia quien los usa, con la clave en la etiqueta (`mongodb-root-password`). Nunca el valor.
+- **Secrets** en discontinua hacia quien los usa, con la clave en la etiqueta (`clave password`, `tls.crt · tls.key`). Nunca el valor.
 
 ### Grupos de Kubernetes
 
@@ -201,7 +203,7 @@ rounded=1;arcSize=6;whiteSpace=wrap;html=1;sketch=0;fillColor=#FFFFFF;strokeColo
 | Nivel | Qué dice | Formato |
 |---|---|---|
 | 1 · Tipo | Qué clase de recurso es, en mayúsculas (`ROL IAM`, `BUCKET S3`, `SERVICE`, `POD`, `EC2 SPOT`) | `<font style="font-size:10px;letter-spacing:1px" color="COLOR">`, con el **mismo color que el icono** (tabla de la sección 2; Kubernetes `#2875E2`) |
-| 2 · Nombre | Cuál es en concreto: el nombre real del recurso (`control-plane`, `mongodb-0`, `{env_prefix}-igw`) | `<br><b>nombre</b>`, 12 px, color normal |
+| 2 · Nombre | Cuál es en concreto: el nombre real del recurso (`control-plane`, `mariadb-0`, `{env_prefix}-igw`) | `<br><b>nombre</b>`, 12 px, color normal |
 | 3 · Detalle | Datos extra (opcional) | 11 px, gris `#5A6B7B` |
 
 Cómo se escribe el nivel 3:
@@ -279,7 +281,7 @@ grep 'edge="1"' docs/<diagrama>.drawio | grep -v 'target=' # no debe mostrar nad
 
 ## 9. Lo que todavía no está definido
 
-- Iconos de herramientas externas: Terraform, Helm, MongoDB, Calico.
+- Iconos de herramientas externas: Terraform, Helm, MariaDB, NGINX, Calico.
 - Estilo para diagramas de proceso o secuencia (pasos, decisiones), como "Arranque de un nodo".
 - Nombres de `prIcon` de Kubernetes que no están en la tabla de la sección 3.
 
