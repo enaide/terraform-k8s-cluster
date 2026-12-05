@@ -710,9 +710,9 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 
 | Esperado | Si no |
 |---|---|
-| `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
+| `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04 y el 2026-12-05; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
 
-> **Estado de la validación**: `scripts/k8s-teardown.sh --yes` con el stack nuevo, **validado el 2026-12-05** sobre el clúster vivo: borró todo en 57 s (3 PVC y sus discos incluidos), terminó con código `0` y dejó solo los namespaces del sistema; repetido sin nada instalado, también `0`. `scripts/destroy.sh` completo (con `terraform destroy`) con este stack, validado el 2026-12-05: después, `terraform state list` vacío y ni instancias, balanceadores, discos, snapshots, VPC, grupos de seguridad ni parámetros SSM del laboratorio en AWS; `/etc/hosts` limpio.
+> **Estado de la validación**: `scripts/k8s-teardown.sh --yes` con el stack nuevo, **validado el 2026-12-05** sobre el clúster vivo: borró todo en 57 s (3 PVC y sus discos incluidos), terminó con código `0` y dejó solo los namespaces del sistema; repetido sin nada instalado, también `0`. `scripts/destroy.sh` completo (con `terraform destroy`) con este stack, validado el 2026-12-05: `63 destroyed`, resumen con los pasos ①-⑥ en ✅; después, `terraform state list` vacío y ni instancias, balanceadores, discos, snapshots, VPC, grupos de seguridad ni parámetros SSM del laboratorio en AWS; `/etc/hosts` limpio.
 
 **8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
