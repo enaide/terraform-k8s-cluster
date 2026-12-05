@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API **v1.6.3** (canal Standard) con **NGINX Gateway Fabric 2.8.1** · **MariaDB 12.3.4** (LTS) con **mariadb-operator 26.10.2** · **phpMyAdmin 5.2.3** · AWS EBS CSI driver 2.68.1. Sustituye desde el 2026-12-05 a ingress-nginx, MongoDB y mongo-express |
-| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y teardown. ⚠️ Sin probar: el paso 7.5 (navegador y `/etc/hosts`), `scripts/destroy.sh` completo con este stack y la caída de un worker entero |
+| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. ⚠️ Sin probar: `scripts/destroy.sh` completo con este stack y la caída de un worker entero |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -613,7 +613,7 @@ kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"
 
 ## 7. phpMyAdmin
 
-> Pasos 7.1-7.4 validados el 2026-12-05 (incluido el login del usuario `lab` por `curl`). ⚠️ El paso 7.5 (navegador y `/etc/hosts`) no se ha probado.
+> Pasos 7.1-7.5 validados el 2026-12-05: login del usuario `lab` por `curl` (7.4) y en el navegador con `/etc/hosts` (7.5).
 
 Archivos: `k8s/phpmyadmin/phpmyadmin.yaml` (Deployment + Service) y `k8s/phpmyadmin/httproute.yaml` (rutas). Imagen oficial `phpmyadmin:5.2.3`.
 
@@ -671,7 +671,7 @@ curl -sk -o /dev/null -w "%{http_code}\n" --resolve phpmyadmin.lab.local:443:<IP
 kubectl -n lab get secret mariadb-lab -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-**7.5 · Abrir en el navegador**
+**7.5 · Abrir en el navegador** (validado el 2026-12-05)
 
 El navegador no deja elegir la IP: apunta el nombre a una IP del CLB en tu `/etc/hosts` (vale cualquiera de las que dio `dig`). ⚠️ AWS no dice si esas IP son fijas, y cada despliegue crea un CLB nuevo con otras IP. Si deja de cargar, repite `dig` y corrige la línea.
 ```bash
