@@ -1,0 +1,100 @@
+# CLAUDE.md
+
+Instrucciones para Claude Code en este repositorio. Se cargan al empezar cada sesión.
+El detalle técnico (versiones, variables, arquitectura) está en `README.md`: **ese es la fuente de verdad**. Aquí solo van las reglas de trabajo y lo que no se debe romper.
+
+## Qué es el proyecto
+
+Laboratorio de aprendizaje (nivel inicial-medio) de un clúster Kubernetes con kubeadm en AWS, hecho con Terraform:
+
+- **3 nodos EC2 Spot:** 1 control-plane y 2 workers.
+- **Arranque de los nodos:** scripts en S3 y coordinación entre nodos por SSM Parameter Store.
+- **Red del clúster:** Calico con VXLAN.
+- **Entrada:** un Classic Load Balancer delante de ingress-nginx.
+- **Laboratorio con Helm:** MongoDB, mongo-express y el EBS CSI driver.
+
+Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nada avanzado salvo que haga falta.
+
+## Datos fijos del entorno
+
+- **Región y perfil:** `eu-south-2`, perfil de AWS CLI `dev`.
+- **Estado de Terraform:** backend S3 `devops-myapp-bucket`, con `use_lockfile`. Ese bucket no lo crea ni lo destruye este proyecto.
+- **Contexto de kubectl:** `dev-k8s`. Lo configura `scripts/setup-kubeconfig.sh` y convive con minikube.
+- **Cuenta AWS en plan Free:** no permite NLB y un ALB exige dos subredes. Por eso se usa un **Classic LB** (`clb.tf`). No propongas NLB ni ALB sin avisar de esto.
+- **Firewall de los workers:**
+  - el NodePort de ingress-nginx (30080/30443) solo acepta tráfico del SG del CLB (regla `worker_nodeport`);
+  - el rango 30000-32767 está cerrado.
+- **Cluster apagado:** el clúster normalmente está destruido. Crearlo cuesta dinero (Spot + CLB): no lo levantes sin pedirlo.
+
+## Mapa rápido
+
+| Qué | Dónde |
+|---|---|
+| Infraestructura | `*.tf` en la raíz (`main.tf` red, `instances.tf`, `iam.tf`, `security_group*.tf`, `clb.tf`, `s3_scripts.tf`, `locals.tf`, `wait.tf`, `outputs.tf`) |
+| Arranque de nodos | `scripts/bootstrap.sh.tpl` → `scripts/init.sh` → `scripts/common/0[1-5]-*.sh` y `scripts/{control-plane,worker}/06-*.sh` |
+| Plantillas con variables de Terraform | `05-kubernetes.sh` y los dos `06-*.sh` (usan `${var}` de `templatefile()`) |
+| Scripts locales | `wait-for-cluster.sh`, `setup-kubeconfig.sh`, `k8s-teardown.sh`, `destroy.sh` |
+| Valores de Helm | `k8s/<chart>/custom-values.yaml`. La cabecera de cada uno lleva el chart, la versión fijada y el comando de instalación |
+| Guía del laboratorio | `docs/lab-k8s-mongodb-helm.md` |
+| Diagramas | `docs/arquitectura-infraestructura.drawio`. **Antes de dibujar, lee `docs/guia-estilos-diagramas.md` y `docs/paleta-estilos.drawio`** |
+
+## Reglas de trabajo (obligatorias)
+
+1. **Nunca edites en `main`.** Crea una rama antes (`git switch -c <tipo>/<descripcion>`). Un hook lo bloquea.
+2. **Commits y PR en español.**
+3. **Los PR se fusionan con rebase:** `gh pr merge <n> --rebase --delete-branch`, nunca squash.
+   - Solo fusiona Claude cuando el usuario le encarga el flujo completo de ese PR.
+   - Después: `git switch main && git pull --ff-only --prune` y borrar la rama local.
+4. **No subas** `.vscode/`, `terraform.tfvars`, `*.tfstate`, `tfplan`, `RUNBOOK-k8s-lab.md` ni `docs/guia-flujo-git-pr-roles.md` (están en `.gitignore`; son locales).
+5. **Contraseñas:** nunca en archivos. MongoDB la genera en un Secret y mongo-express la recibe con `--set`.
+6. **No inventes:**
+   - todo dato sale de los archivos o de la salida real de un comando;
+   - lo no comprobado se marca con ⚠️;
+   - lo probado en un despliegue real se marca como *validado* con su fecha (formato `AAAA-MM-DD`).
+7. **Acciones irreversibles o hacia fuera**: `terraform apply/destroy`, `scripts/destroy.sh`, `git push`, `gh pr merge`, `helm install/uninstall`, `kubectl apply/delete` y cambios en AWS. Para todas ellas, confirma antes con el usuario salvo que te haya encargado ese flujo. `.claude/settings.json` las deja en modo "preguntar".
+
+## Coherencia: qué revisar cuando cambias algo
+
+El README y la guía repiten datos en varios sitios. Si cambias uno, busca y actualiza el resto (`grep -rn`):
+
+- **Número de recursos de Terraform:** el README y la guía (pasos 1.2 y 8) dicen `63` (`Plan: 63 to add`, `63 destroyed`). El paso 1.2 lleva además el desglose (53 de base + …). Si añades o quitas recursos, actualiza el número y el desglose.
+- **`env_prefix` y `aws_region`:** también aparecen como valores fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`). `destroy.sh` se para si no coinciden con `terraform.tfvars`.
+- **Versiones:** tablas *Componentes*, *Requisitos* y *Versiones y compatibilidad* del README, más la cabecera del `custom-values.yaml` correspondiente.
+- **Estructura del repositorio:** el árbol del README, si añades o mueves archivos.
+- **Estado de validación:** el bloque de notas bajo *Versiones y compatibilidad* y el aviso inicial de la guía del laboratorio.
+- **Scripts de destrucción:** si un cambio crea algo fuera de Terraform (releases, PVC, discos, Ingress), `scripts/k8s-teardown.sh` debe saber borrarlo.
+
+## Validación antes de cada PR
+
+```bash
+terraform fmt -check -recursive          # debe salir sin errores
+terraform validate                       # "Success! The configuration is valid."
+# ShellCheck no está en el PATH: se usa el binario de la extensión de VS Code
+SC=$(ls ~/.vscode/extensions/timonwong.shellcheck-*/binaries/linux/x64/shellcheck | head -1)
+"$SC" -x -f gcc scripts/*.sh scripts/*/*.sh .claude/hooks/*.sh
+```
+
+- **ShellCheck:** compara el resultado con el de `main`. El cambio no debe añadir avisos nuevos.
+  - **Avisos conocidos que no son fallos:**
+    - SC2154 en las plantillas (variables de `templatefile()`);
+    - SC2329 (funciones de `trap`);
+    - SC2317, SC2029, SC2001 y SC2269.
+  - **Pendientes de decidir:**
+    - SC2034 (`line` sin usar en `k8s-teardown.sh`): se quita solo si se toca ese script por otro motivo;
+    - SC2337 (`grep -q` en tuberías con `pipefail`).
+- **Si el cambio toca Helm:** `helm template` con el `custom-values.yaml` y la versión fijada del chart.
+- **En la descripción del PR:**
+  - qué se probó y con qué salida;
+  - qué **no** se probó, por ejemplo "sin probar en un clúster vivo".
+
+## Automatismos de Claude Code en este repo
+
+`.claude/settings.json` define:
+
+- **Hook `bloquear-edicion-en-main.sh`:** impide que Claude edite archivos del repo estando en `main`.
+- **Hook `terraform-fmt.sh`:** aplica `terraform fmt` a cada `.tf` que Claude cambia.
+- **Permisos:**
+  - los comandos de solo lectura (`git status/diff/log`, `terraform validate`, `kubectl get`, `helm template`...) no piden confirmación;
+  - los destructivos o que publican, sí.
+
+Ajustes personales que no deben subirse: `.claude/settings.local.json` (ignorado por git).
