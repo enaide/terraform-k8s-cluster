@@ -5,7 +5,7 @@ variable "cp_instance_type" {
 }
 
 variable "worker_instance_type" {
-  description = "Tipo EC2 de los workers (4 GB: necesario para MongoDB x3 + ingress + EBS CSI; ver docs/lab-k8s-mongodb-helm.md)"
+  description = "Tipo EC2 de los workers (4 GB: necesario para MariaDB x3 + operador + Gateway + EBS CSI; ver docs/lab-k8s-mariadb-gateway.md)"
   type        = string
   default     = "c7i-flex.large"
 }

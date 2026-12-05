@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# clb.tf — Classic Load Balancer (CLB) público delante de ingress-nginx
+# clb.tf — Classic Load Balancer (CLB) público delante del Gateway (NGINX Gateway Fabric)
 #
-#   Internet ─80──▶ CLB ─30080─▶ workers (NodePort de ingress-nginx) ─▶ apps (ClusterIP)
+#   Internet ─80──▶ CLB ─30080─▶ workers (NodePort del Gateway) ─▶ apps (ClusterIP)
 #            ─443─▶     ─30443─▶
 #
 # Por qué Classic y no NLB/ALB (probado el 2026-12-04 en esta cuenta, plan Free):
@@ -16,7 +16,7 @@
 # Coste (aws pricing, eu-south-2, 2026-12-04): 0,028 USD/h + 0,008 USD/GB.
 #
 # El CLB solo pasa el tráfico (TCP, capa 4): quien lee "Host:" y reparte a cada
-# app es ingress-nginx. Por eso basta un balanceador para todas las aplicaciones.
+# app es el Gateway (sus HTTPRoute). Por eso basta un balanceador para todas las aplicaciones.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Los puertos (80→30080, 443→30443) están en locals.tf → local.clb_ports.
@@ -51,7 +51,7 @@ resource "aws_vpc_security_group_egress_rule" "clb_to_workers" {
   for_each = local.clb_ports
 
   security_group_id            = aws_security_group.k8s-sg-clb.id
-  description                  = "CLB hacia ingress-nginx ${upper(each.key)} (NodePort ${each.value.node_port})"
+  description                  = "CLB hacia el Gateway ${upper(each.key)} (NodePort ${each.value.node_port})"
   from_port                    = each.value.node_port
   to_port                      = each.value.node_port
   ip_protocol                  = "tcp"
@@ -72,7 +72,7 @@ resource "aws_elb" "k8s-clb" {
   # Los workers a los que reparte. Sigue al `count` de aws_instance.worker.
   instances = aws_instance.worker[*].id
 
-  # 80 → 30080 y 443 → 30443, en TCP: el CLB no abre el HTTPS, lo hace ingress-nginx.
+  # 80 → 30080 y 443 → 30443, en TCP: el CLB no abre el HTTPS, lo hace el Gateway.
   dynamic "listener" {
     for_each = local.clb_ports
     content {
@@ -84,11 +84,11 @@ resource "aws_elb" "k8s-clb" {
   }
 
   # Classic tiene UN solo health check para todo el balanceador. Se comprueba
-  # el NodePort HTTP: si responde, ingress-nginx (que atiende 30080 y 30443)
-  # está vivo. Valores por defecto de AWS: cada 30 s y 10 aciertos para "sano"
+  # el NodePort HTTP: si responde, el nginx del Gateway (que atiende 30080 y
+  # 30443) está vivo. Valores por defecto de AWS: cada 30 s y 10 aciertos para "sano"
   # (unos 5 min); aquí, cada 10 s y 3 aciertos (unos 30 s).
   # Con externalTrafficPolicy: Cluster, cualquier worker responde aunque el
-  # pod de ingress-nginx esté en el otro.
+  # pod nginx del Gateway esté en el otro.
   health_check {
     target              = "TCP:${local.clb_ports.http.node_port}"
     interval            = 10

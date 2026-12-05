@@ -1,0 +1,70 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# NGINX Gateway Fabric — valores personalizados
+#
+# Chart:    oci://ghcr.io/nginx/charts/nginx-gateway-fabric
+# Versión:  2.8.1  (Gateway API v1.6.3, Kubernetes 1.32+)  — fijada
+# Antes, los CRD de Gateway API (canal Standard, el chart no los instala):
+#   kubectl --context dev-k8s apply --server-side \
+#     -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+# Instalar:
+#   helm upgrade --install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric \
+#     --kube-context dev-k8s --namespace nginx-gateway --create-namespace \
+#     --version 2.8.1 -f k8s/nginx-gateway-fabric/custom-values.yaml
+# Después, el Gateway (archivo aparte, paso 4 de la guía):
+#   kubectl --context dev-k8s apply -f k8s/nginx-gateway-fabric/gateway.yaml
+#
+# Cómo funciona: el chart instala el CONTROLADOR (control plane) y la
+# GatewayClass "nginx". El controlador NO atiende tráfico: cuando aplicas un
+# Gateway, crea para él un Deployment de nginx (data plane) y su Service
+# "<gateway>-nginx" (aquí "lab-gateway-nginx"), en el namespace del Gateway.
+#
+# Cómo se expone (el Classic Load Balancer lo crea Terraform en clb.tf: el
+# clúster no tiene cloud provider, así que este Service no puede ser LoadBalancer):
+#   Internet → CLB 80/443 → SG worker_nodeport (30080/30443, solo desde el CLB)
+#            → NodePort 30080/30443 en CUALQUIER worker
+#            → pod nginx del Gateway → HTTPRoute → Service de la app
+# ─────────────────────────────────────────────────────────────────────────────
+
+nginxGateway:
+  # Nombre de la GatewayClass que crea el chart (valor de serie, explícito).
+  # k8s/nginx-gateway-fabric/gateway.yaml la usa en gatewayClassName.
+  gatewayClassName: nginx
+
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Data plane: el nginx que crea el controlador por cada Gateway.
+# Estos valores se aplican a TODOS los Gateways de esta instalación.
+nginx:
+  replicas: 1
+
+  service:
+    # NodePort, no LoadBalancer (el de serie): un LoadBalancer se quedaría en
+    # <pending>.
+    type: NodePort
+    # Cluster (de serie es Local): cualquier worker acepta la petición y
+    # kube-proxy la reenvía al pod nginx aunque esté en el otro worker. Con
+    # Local, el worker sin pod no respondería y el CLB lo marcaría OutOfService.
+    externalTrafficPolicy: Cluster
+    # Puertos fijos: el CLB (clb.tf, local.clb_ports) y la regla
+    # worker_nodeport usan estos mismos números. Si los cambias, cámbialos allí.
+    # Cada NodePort DEBE corresponder a un listener del Gateway (listenerPort):
+    # si no, el chart lo ignora. Por eso gateway.yaml tiene listeners 80 y 443.
+    nodePorts:
+      - port: 30080
+        listenerPort: 80
+      - port: 30443
+        listenerPort: 443
+
+  container:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi

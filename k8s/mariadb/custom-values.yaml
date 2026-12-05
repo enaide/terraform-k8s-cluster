@@ -1,0 +1,115 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# MariaDB 12.3 LTS (replicación con 3 réplicas) — valores personalizados
+#
+# Chart:    oci://ghcr.io/mariadb-operator/charts/mariadb-cluster
+# Versión:  26.10.2  — fijada (misma versión que el operador)
+# Requisito: mariadb-operator instalado (k8s/mariadb-operator/custom-values.yaml)
+# Instalar:
+#   helm upgrade --install mariadb oci://ghcr.io/mariadb-operator/charts/mariadb-cluster \
+#     --kube-context dev-k8s --namespace lab --create-namespace \
+#     --version 26.10.2 -f k8s/mariadb/custom-values.yaml
+#
+# Este chart solo crea DOS recursos: el "MariaDB" (k8s.mariadb.com/v1alpha1)
+# y la plantilla de copia "PhysicalBackup" (physicalBackups, al final).
+# Todo lo demás (StatefulSet, Services, Secrets, replicación) lo crea el
+# operador a partir de ellos. Ver: kubectl -n lab get mariadb
+#
+# Imagen: oficial de Docker Hub (docker.io/library/mariadb), con parches. El
+# operador solo funciona con imágenes oficiales de MariaDB.
+#
+# Contraseñas: NO van aquí. El operador las genera (generate: true) y las
+# guarda en los Secrets "mariadb-root" y "mariadb-lab", clave "password".
+#
+# Services que crea el operador (los usa phpMyAdmin y la guía):
+#   mariadb-primary    → solo el primario (escrituras). Sigue al primario
+#                        tras un failover: el operador lo actualiza.
+#   mariadb-secondary  → las réplicas (lecturas)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Nombre fijo del recurso "MariaDB": de él salen los pods mariadb-0/1/2, los
+# Services mariadb-primary/secondary y los PVC storage-mariadb-N.
+# Sin esto, el chart lo llamaría "mariadb-mariadb-cluster".
+# ⚠️ k8s/phpmyadmin/phpmyadmin.yaml apunta a "mariadb-primary": si cambias
+#    este nombre, cámbialo también allí.
+fullnameOverride: mariadb
+
+mariadb:
+  # MariaDB 12.3 LTS (GA el 2026-05-28; soporte de la comunidad hasta el
+  # 2029-06-12, según endoflife.date). 12.3.4 es el último parche: etiqueta
+  # comprobada en Docker Hub el 2026-12-05.
+  image: docker.io/library/mariadb:12.3.4
+
+  # 3 réplicas con replicación primario → réplicas (semisíncrona, de serie).
+  # Galera (multi-primario) se desactiva: el chart lo activa de serie.
+  replicas: 3
+  galera:
+    enabled: false
+  replication:
+    enabled: true
+    primary:
+      # Si cae el primario, el operador promueve la réplica más al día.
+      autoFailover: true
+    # Recuperación de réplicas. Tras un failover, el antiguo primario vuelve
+    # como réplica y puede fallar con el error 1236 ("...not in the master's
+    # binlog"): visto en el clúster el 2026-12-05. La solución que documenta
+    # el operador ("Replica recovery") es borrar los datos de esa réplica y
+    # rehacerla con una copia física de otra réplica sana. La copia la define
+    # la plantilla "mariadb-replica-bootstrap" (physicalBackups, más abajo).
+    replica:
+      bootstrapFrom:
+        physicalBackupTemplateRef:
+          name: mariadb-replica-bootstrap
+      recovery:
+        enabled: true
+
+  # Contraseña de root: la genera el operador si el Secret no existe.
+  rootPasswordSecretKeyRef:
+    name: mariadb-root
+    key: password
+    generate: true
+
+  # Base de datos y usuario iniciales: el usuario "lab" tiene todos los
+  # permisos SOLO sobre la base de datos "lab". Es el que se usa en phpMyAdmin
+  # (root nunca entra por la web).
+  database: lab
+  username: lab
+  passwordSecretKeyRef:
+    name: mariadb-lab
+    key: password
+    generate: true
+
+  # Un disco EBS gp3 de 1 GiB por réplica (StorageClass del EBS CSI driver).
+  storage:
+    size: 1Gi
+    storageClassName: gp3
+
+  # Recursos del contenedor de MariaDB, por réplica.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# Plantilla de copia física para la recuperación de réplicas (ver arriba).
+# No hace copias programadas (suspend: true): el operador la usa solo cuando
+# tiene que rehacer una réplica. La copia va a un PVC gp3 temporal en el
+# namespace lab ("mariadb-pb-recovery"): el operador lo borró al terminar en
+# las pruebas del 2026-12-05; si quedara, lo borra scripts/k8s-teardown.sh
+# con el resto de PVC de "lab".
+# El nombre final es "<fullnameOverride>-<name>" = "mariadb-replica-bootstrap".
+physicalBackups:
+  - name: replica-bootstrap
+    waitForIt: false
+    schedule:
+      suspend: true
+    target: PreferReplica
+    storage:
+      persistentVolumeClaim:
+        storageClassName: gp3
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi

@@ -1,0 +1,59 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# mariadb-operator — valores personalizados
+#
+# Charts:   oci://ghcr.io/mariadb-operator/charts/mariadb-operator-crds
+#           oci://ghcr.io/mariadb-operator/charts/mariadb-operator
+# Versión:  26.10.2 (los dos)  — fijada. Compatible con Kubernetes >= 1.31 y
+#           MariaDB Community >= 10.6; su imagen de MariaDB de serie es 12.3.3.
+# Instalar (primero los CRD, después el operador):
+#   helm upgrade --install mariadb-operator-crds \
+#     oci://ghcr.io/mariadb-operator/charts/mariadb-operator-crds \
+#     --kube-context dev-k8s --namespace mariadb-operator --create-namespace \
+#     --version 26.10.2
+#   helm upgrade --install mariadb-operator \
+#     oci://ghcr.io/mariadb-operator/charts/mariadb-operator \
+#     --kube-context dev-k8s --namespace mariadb-operator \
+#     --version 26.10.2 -f k8s/mariadb-operator/custom-values.yaml
+#
+# Qué es un operador: un programa dentro del clúster que entiende un recurso
+# nuevo ("MariaDB") y hace el trabajo de un administrador de bases de datos:
+# crea el StatefulSet, configura la replicación y, si cae el primario,
+# promueve una réplica (failover). La base de datos se pide en
+# k8s/mariadb/custom-values.yaml.
+#
+# ⚠️ Desinstalar en orden inverso: primero la release "mariadb" (para que el
+#    operador limpie lo suyo), después el operador y por último los CRD.
+#    scripts/k8s-teardown.sh lo hace así.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Los CRD van en su propio chart (mariadb-operator-crds). De serie ya es
+# false; se deja explícito: si este chart los gestionara, al desinstalarlo se
+# borrarían todas las bases de datos.
+crds:
+  enabled: false
+
+# Recursos del operador y de sus dos ayudantes (el webhook valida los
+# recursos "MariaDB" antes de guardarlos; el cert-controller le genera el
+# certificado, así que no hace falta cert-manager).
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+webhook:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+certController:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

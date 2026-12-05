@@ -5,10 +5,10 @@
 #   kubectl --context dev-k8s apply -f k8s/01-nginx-deployment/nginx.yaml
 #
 # El namespace NO se define aquí a propósito: así `kubectl delete -f` de este
-# archivo nunca puede borrar el namespace "lab" (donde también vive MongoDB).
+# archivo nunca puede borrar el namespace "lab" (donde también vive MariaDB).
 #
 # Único manifiesto propio del laboratorio: el resto se instala con Helm y
-# custom-values.yaml. Ver docs/lab-k8s-mongodb-helm.md, paso 2.
+# custom-values.yaml. Ver docs/lab-k8s-mariadb-gateway.md, paso 2.
 # ─────────────────────────────────────────────────────────────────────────────
 apiVersion: apps/v1
 kind: Deployment

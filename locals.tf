@@ -35,9 +35,10 @@ locals {
   expected_nodes = 1 + length(aws_instance.worker)
 
   # ── Puertos del Classic Load Balancer (consumido en clb.tf) ─────────────────
-  # Puerto del CLB hacia fuera → NodePort de ingress-nginx en los workers.
-  # ⚠️ Los NodePort deben coincidir con k8s/ingress-nginx/custom-values.yaml
-  #    (controller.service.nodePorts.http / https).
+  # Puerto del CLB hacia fuera → NodePort del Gateway en los workers.
+  # ⚠️ Los NodePort deben coincidir con k8s/nginx-gateway-fabric/custom-values.yaml
+  #    (nginx.service.nodePorts) y los puertos con los listeners de
+  #    k8s/nginx-gateway-fabric/gateway.yaml.
   clb_ports = {
     http  = { listener = 80, node_port = 30080 }
     https = { listener = 443, node_port = 30443 }

@@ -1,6 +1,6 @@
 # terraform-practice
 
-> Clúster Kubernetes (kubeadm) de 3 nodos en AWS (1 control-plane y 2 workers en EC2 Spot sobre Amazon Linux 2023), desplegado con Terraform: bootstrap por S3, coordinación de nodos por SSM Parameter Store y validación automática del clúster al final del `terraform apply`. Incluye un laboratorio guiado de MongoDB con Helm (StatefulSet de 3 réplicas sobre discos EBS), ingress-nginx y mongo-express, con destrucción controlada de lo que Terraform no gestiona.
+> Clúster Kubernetes (kubeadm) de 3 nodos en AWS (1 control-plane y 2 workers en EC2 Spot sobre Amazon Linux 2023), desplegado con Terraform: bootstrap por S3, coordinación de nodos por SSM Parameter Store y validación automática del clúster al final del `terraform apply`. Incluye un laboratorio guiado con Helm: MariaDB 12.3 LTS con mariadb-operator (StatefulSet de 3 réplicas con replicación y failover sobre discos EBS), Gateway API con NGINX Gateway Fabric y phpMyAdmin, con destrucción controlada de lo que Terraform no gestiona.
 
 <!-- TODO (logos): simple-icons 16.36.0 (la versión que usa shields.io) no incluye logos de AWS ni de Calico, por eso los badges de Instancias, Compra, Calico, VXLAN, Coordinación, AWS CLI e IAM van sin logo. Provider AWS y Backend usan el logo de Terraform porque son componentes de Terraform. Para añadir logos oficiales: ?logo=data:image/svg+xml;base64,<SVG_EN_BASE64>&logoColor=white -->
 
@@ -20,7 +20,8 @@
 ![AWS CLI local](https://img.shields.io/badge/AWS_CLI_local-profile_dev-232F3E)
 ![IAM](https://img.shields.io/badge/IAM-un_rol_por_tipo_de_nodo-DD344C)
 ![Helm](https://img.shields.io/badge/Helm-4.x-0F1689?logo=helm&logoColor=white)
-![MongoDB](https://img.shields.io/badge/Lab-MongoDB_replica_set_%C3%973-47A248?logo=mongodb&logoColor=white)
+![MariaDB](https://img.shields.io/badge/Lab-MariaDB_12.3_LTS_%C3%973-003545?logo=mariadb&logoColor=white)
+![Gateway API](https://img.shields.io/badge/Gateway_API-v1.6.3-326CE5?logo=kubernetes&logoColor=white)
 
 ## Índice
 
@@ -31,7 +32,7 @@
 5. [Requisitos](#requisitos)
 6. [Versiones y compatibilidad](#versiones-y-compatibilidad)
 7. [Inicio rápido](#inicio-rápido)
-8. [Laboratorio: MongoDB con Helm](#laboratorio-mongodb-con-helm)
+8. [Laboratorio: MariaDB y Gateway API con Helm](#laboratorio-mariadb-y-gateway-api-con-helm)
 9. [Variables de entorno](#variables-de-entorno)
 10. [Endpoints / uso](#endpoints--uso)
 11. [Build y ejecución en producción](#build-y-ejecución-en-producción)
@@ -52,11 +53,11 @@ Orden recomendado para revisar el repositorio en unos 15 minutos:
 | 3 | `scripts/bootstrap.sh.tpl` y `scripts/init.sh` | `user_data` mínimo y orquestador por fases con logs y fallo rápido |
 | 4 | `scripts/control-plane/06-kubeadm-init.sh` y `scripts/worker/06-kubeadm-join.sh` | Protocolo de coordinación entre nodos vía SSM, con rechazo de `join-command` obsoletos |
 | 5 | `locals.tf` y `s3_scripts.tf` | Distribución de scripts: `file()` frente a `templatefile()` y `etag` |
-| 6 | `security_group_rules.tf` y `clb.tf` | Reglas por rol, con referencias entre Security Groups. Un Classic Load Balancer público delante de ingress-nginx: el NodePort solo acepta tráfico del CLB |
+| 6 | `security_group_rules.tf` y `clb.tf` | Reglas por rol, con referencias entre Security Groups. Un Classic Load Balancer público delante del Gateway (NGINX Gateway Fabric): el NodePort solo acepta tráfico del CLB |
 | 7 | `wait.tf` y `scripts/wait-for-cluster.sh` | `apply` que no termina hasta que el clúster está sano |
-| 8 | `docs/lab-k8s-mongodb-helm.md`, `k8s/`, `scripts/k8s-teardown.sh` y `scripts/destroy.sh` | Laboratorio guiado con Helm y destrucción encadenada, con controles entre pasos, de lo que Terraform no controla |
+| 8 | `docs/lab-k8s-mariadb-gateway.md`, `k8s/`, `scripts/k8s-teardown.sh` y `scripts/destroy.sh` | Laboratorio guiado con Helm y destrucción encadenada, con controles entre pasos, de lo que Terraform no controla |
 
-> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el laboratorio completo el 2026-11-25 y el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01, y la entrada por el Classic Load Balancer y la destrucción con clúster vivo el 2026-12-04. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
+> **Alcance:** este README documenta solo lo que está en los ficheros del repositorio. Lo marcado con ⚠️ no se ha comprobado. Lo marcado como *validado* se probó en un despliegue real: el clúster base con las versiones actuales (Calico v3.33.1, kernel 6.12) el 2026-12-01, y la entrada por el Classic Load Balancer y la destrucción con clúster vivo el 2026-12-04. ⚠️ El stack del laboratorio cambió el 2026-12-05 (MariaDB, Gateway API, phpMyAdmin) y sus pasos 4-8 aún no se han probado en un clúster vivo. Las versiones y sus referencias están en [Versiones y compatibilidad](#versiones-y-compatibilidad).
 
 ## Decisiones de ingeniería
 
@@ -113,7 +114,7 @@ flowchart TB
     DEV -->|"terraform apply"| STATE
     DEV -->|"aws_s3_object"| SCRIPTS
     DEV -->|"SSH 22 · API 6443"| IGW
-    DEV -->|"HTTP 80 · HTTPS 443 (ingress)"| IGW
+    DEV -->|"HTTP 80 · HTTPS 443 (Gateway)"| IGW
     IGW --> CLB
     IGW --> CP
     IGW --> W1
@@ -156,13 +157,13 @@ flowchart TB
 | Provider AWS | `profile = var.aws_profile` y `region = var.aws_region` |
 | Red | VPC y subred pública (`var.*`), Internet Gateway y route table propia con `0.0.0.0/0` hacia el IGW |
 | Cómputo | Spot. `var.cp_instance_type` y `var.worker_instance_type` (default `c7i-flex.large`), IP pública en todos los nodos, disco raíz `gp3` de `var.root_volume_size` GB con `delete_on_termination = true`, IMDSv2 obligatorio con salto 2 |
-| SO | AMI más reciente que cumpla `var.image_name` y `var.owner` (en `terraform.tfvars`: `al2023-ami-2023.*-kernel-6.12-x86_64` / `amazon`; validado: AL2023 `2023.12.20261127`, kernel `6.12.115`) |
+| SO | AMI más reciente que cumpla `var.image_name` y `var.owner` (en `terraform.tfvars`: `al2023-ami-2023.*-kernel-6.12-x86_64` / `amazon`; validado: AL2023 `2023.12.20261127`, kernel `6.12.115`; y el 2026-12-05, `2023.12.20261204`, kernel `6.12.116`) |
 | Kubernetes | kubeadm, kubelet y kubectl del repositorio `pkgs.k8s.io/core:/stable:/<k8s_version>/rpm/`, sin pin de parche (validado: `v1.36` → `v1.36.7`) |
 | Runtime | containerd desde `dnf`, versión sin fijar (validado: `2.3.7`) |
 | CNI | Calico v3.33.1 (Tigera operator v1.44.1) con `VXLAN`, `blockSize: 26`, `natOutgoing: Enabled` |
 | Coordinación | SSM Parameter Store (`cp-ready`, `join-command`) |
 | Validación | `null_resource.wait_for_cluster` con `local-exec` |
-| Laboratorio | AWS EBS CSI driver 2.68.1, ingress-nginx 4.15.1, MongoDB (Bitnami) 16.5.45, mongo-express 7.0.0 (ver [Laboratorio](#laboratorio-mongodb-con-helm)) |
+| Laboratorio | AWS EBS CSI driver 2.68.1, Gateway API v1.6.3 con NGINX Gateway Fabric 2.8.1, mariadb-operator 26.10.2 con MariaDB 12.3.4, phpMyAdmin 5.2.3 (ver [Laboratorio](#laboratorio-mariadb-y-gateway-api-con-helm)) |
 
 ## Estructura del repositorio
 
@@ -181,7 +182,7 @@ terraform-bootcamp/
 ├── instances.tf                # AMI, key pair, EC2 control-plane y workers, parámetros SSM
 ├── locals.tf                   # scripts renderizados con templatefile() y nodos esperados
 ├── main.tf                     # provider (profile, region), VPC, subred, IGW, route tables
-├── clb.tf                      # Classic Load Balancer público delante de ingress-nginx (80/443 → 30080/30443) y su SG
+├── clb.tf                      # Classic Load Balancer público delante del Gateway (80/443 → 30080/30443) y su SG
 ├── outputs.tf                  # IPs, nombre DNS del CLB, comandos SSH, estado de validación, coste estimado
 ├── providers.tf                # versiones requeridas y backend S3
 ├── s3_scripts.tf               # bucket de scripts y aws_s3_object por script
@@ -190,7 +191,7 @@ terraform-bootcamp/
 ├── variables.tf                # variables de entrada
 ├── wait.tf                     # null_resource que valida el clúster
 ├── docs/
-│   ├── lab-k8s-mongodb-helm.md         # guía del laboratorio MongoDB / Helm
+│   ├── lab-k8s-mariadb-gateway.md      # guía del laboratorio MariaDB / Gateway API / Helm
 │   ├── arquitectura-infraestructura.drawio # diagramas de arquitectura (draw.io)
 │   ├── guia-estilos-diagramas.md       # reglas de estilo para los diagramas
 │   ├── paleta-estilos.drawio           # paleta de formas y colores de los diagramas
@@ -198,11 +199,14 @@ terraform-bootcamp/
 ├── k8s/
 │   ├── 01-nginx-deployment/nginx.yaml        # manifiesto propio (Deployment de prueba)
 │   ├── aws-ebs-csi-driver/custom-values.yaml # driver EBS + StorageClass gp3
-│   ├── ingress-nginx/custom-values.yaml      # NodePort 30080/30443
-│   ├── mongodb/custom-values.yaml            # replica set de 3, imágenes bitnamilegacy
-│   └── mongo-express/
-│       ├── custom-values.yaml                # interfaz web con login (Ingress desactivado en el chart)
-│       └── ingress.yaml                      # regla Ingress, separada del chart
+│   ├── nginx-gateway-fabric/
+│   │   ├── custom-values.yaml                # NodePort 30080/30443 → listeners 80/443
+│   │   └── gateway.yaml                      # Gateway lab-gateway (HTTP 80, HTTPS 443)
+│   ├── mariadb-operator/custom-values.yaml   # operador de MariaDB (CRD en su propio chart)
+│   ├── mariadb/custom-values.yaml            # MariaDB 12.3.4: 3 réplicas, replicación y failover
+│   └── phpmyadmin/
+│       ├── phpmyadmin.yaml                   # Deployment + Service (hacia mariadb-primary)
+│       └── httproute.yaml                    # HTTPRoute HTTPS y redirección HTTP → HTTPS
 └── scripts/
     ├── bootstrap.sh.tpl        # user_data: descarga de S3 y lanzamiento de init.sh
     ├── init.sh                 # orquestador de fases con logs
@@ -247,21 +251,26 @@ El profile debe poder crear VPC, EC2, IAM, S3 y SSM, y leer y escribir el estado
 
 ## Versiones y compatibilidad
 
-Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con soporte y probadas oficialmente entre sí. Por eso Kubernetes va una versión menor por detrás de la última (1.37).
+Revisado el 2026-12-01 (componentes del laboratorio: 2026-12-05). Criterio: **estabilidad**, es decir, versiones con soporte y probadas oficialmente entre sí. Por eso Kubernetes va una versión menor por detrás de la última (1.37).
 
 | Componente | Versión en el proyecto | Qué dice la referencia oficial | Estado |
 |---|---|---|---|
 | Kubernetes | `v1.36` (instala `v1.36.7`) | Reciben parches las 3 últimas ramas: 1.37, 1.36 y 1.35 ([kubernetes.io](https://kubernetes.io/releases/)). ⚠️ Fin de soporte de 1.36 hacia junio de 2027, según rastreadores externos | ✅ |
 | containerd | `2.3.7` (de `dnf`, sin fijar) | Para Kubernetes 1.36 recomienda `2.3.0+` o `2.2.0+`. La rama 2.3 es LTS hasta el 2028-04-30 ([containerd.io](https://containerd.io/releases/)) | ✅ |
 | Calico | `v3.33.1` | Probado con Kubernetes 1.35, 1.36 y 1.37 ([docs.tigera.io](https://docs.tigera.io/calico/latest/getting-started/kubernetes/requirements)). La v3.28 anterior solo se probó con 1.27–1.30 | ✅ Validado el 2026-12-01 |
-| Kernel (AL2023) | `6.12` (validado `6.12.115`) | AL2023 mantiene los kernels 6.1, 6.12 y 6.18. Cada uno tiene 4 años de soporte: 2 completos y 2 de mantenimiento, en los que ya no se corrigen los fallos de seguridad leves ni medios ([AWS](https://docs.aws.amazon.com/linux/al2023/ug/kernel-lifecycle.html)). El 6.12 salió en abril de 2025. El 6.1 (marzo de 2023) ya está en mantenimiento (⚠️ fin deducido: hacia marzo de 2027) | ✅ Validado el 2026-12-01 |
+| Kernel (AL2023) | `6.12` (validados `6.12.115` y `6.12.116`) | AL2023 mantiene los kernels 6.1, 6.12 y 6.18. Cada uno tiene 4 años de soporte: 2 completos y 2 de mantenimiento, en los que ya no se corrigen los fallos de seguridad leves ni medios ([AWS](https://docs.aws.amazon.com/linux/al2023/ug/kernel-lifecycle.html)). El 6.12 salió en abril de 2025. El 6.1 (marzo de 2023) ya está en mantenimiento (⚠️ fin deducido: hacia marzo de 2027) | ✅ Validado el 2026-12-01 |
 | Helm (local) | `v4.3.1` | Helm 4.3.x admite Kubernetes 1.34–1.37 ([helm.sh](https://helm.sh/docs/topics/version_skew/)) | ✅ |
 | `kubectl` (local) | `v1.37.1` | Se admite una versión menor arriba o abajo del API Server ([kubernetes.io](https://kubernetes.io/releases/version-skew-policy/)) | ✅ |
 | AWS EBS CSI driver | chart `2.68.1` (app `v1.68.1`) | Es la última versión. El driver es compatible con todas las versiones de Kubernetes que tienen soporte ([GitHub](https://github.com/kubernetes-sigs/aws-ebs-csi-driver)) | ✅ |
-| ingress-nginx | chart `4.15.1` (controlador `v1.15.1`) | Probado solo con Kubernetes 1.31–1.35. Repositorio archivado el 2026-03-24: sin más versiones ni parches ([GitHub](https://github.com/kubernetes/ingress-nginx)) | ⚠️ Fuera de la matriz oficial. Validado en el laboratorio con las versiones actuales el 2026-12-01 (`404` sin reglas y `200` con una regla Ingress, por los dos workers). Sustituirlo es un [próximo paso](#limitaciones-conocidas-y-próximos-pasos) |
-| MongoDB (Bitnami) / mongo-express | chart `16.5.45` / chart `7.0.0` | Imágenes `bitnamilegacy` congeladas, sin parches | ⚠️ Solo laboratorio. Sin matriz de compatibilidad revisada |
+| Gateway API (CRD, canal Standard) | `v1.6.3` | Sin versiones LTS. La rama 1.6 (2026-06-29) lleva 3 parches, el último el 2026-10-06; la 1.7.0 (2026-10-29) aún no tiene ninguno. El proyecto admite como mínimo las 5 últimas versiones menores de Kubernetes ([GitHub](https://github.com/kubernetes-sigs/gateway-api/releases)) | ✅ Validado el 2026-12-05 (guía, pasos 4-7) |
+| NGINX Gateway Fabric | chart `2.8.1` | Gateway API `1.6.3`, Kubernetes `1.32+` (tabla de compatibilidad del [README del proyecto](https://github.com/nginx/nginx-gateway-fabric)). La 2.9.x ya usa Gateway API 1.7.0 | ✅ Validado el 2026-12-05 (guía, pasos 4-7) |
+| mariadb-operator | charts `26.10.2` (`-crds`, operador y `mariadb-cluster`) | Kubernetes `>= 1.31` y MariaDB Community `>= 10.6`; su imagen de MariaDB de serie es `12.3.3` ([GitHub](https://github.com/mariadb-operator/mariadb-operator)) | ✅ Validado el 2026-12-05 (guía, pasos 4-7), con recuperación automática de réplicas |
+| MariaDB | `12.3.4` (imagen oficial `mariadb`) | 12.3 es LTS: GA el 2026-05-28, soporte de la comunidad hasta el 2029-06-12 ([endoflife.date](https://endoflife.date/mariadb)) | ✅ Validado el 2026-12-05 (guía, pasos 4-7). Arranca `12.3.4-MariaDB-ubu2404-log` |
+| phpMyAdmin | `5.2.3` (imagen oficial `phpmyadmin`) | Última versión publicada en Docker Hub (comprobado el 2026-12-05) | ✅ Validado el 2026-12-05 por `curl` (login del usuario `lab`) y en el navegador (paso 7.5) |
 
-> El laboratorio completo (`docs/lab-k8s-mongodb-helm.md`) se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). Ese mismo día se validaron la entrada por el Classic Load Balancer (paso 4) y la destrucción con clúster vivo (8, `63 destroyed`), esta última solo con ingress-nginx. El 2026-12-05 se validaron mongo-express por el CLB (7.1-7.3), con la regla Ingress en `k8s/mongo-express/ingress.yaml`, y `k8s-teardown.sh` con MongoDB y sus 3 discos (`✅ Nada pendiente en AWS fuera de Terraform`). ⚠️ La persistencia y el failover (6.3-6.6), el paso 7.4 (navegador) y `destroy.sh` completo con MongoDB y sus discos (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
+> **Stack actual (desde el 2026-12-05):** Gateway API + NGINX Gateway Fabric, MariaDB con mariadb-operator y phpMyAdmin. Validado el 2026-12-05 en un clúster vivo (pasos 1-7 de `docs/lab-k8s-mariadb-gateway.md`, dos instalaciones completas): Gateway y CLB, MariaDB con replicación, *failover*, recuperación automática de réplicas y *switchover*, phpMyAdmin por HTTPS (login por `curl` y en el navegador, paso 7.5), `scripts/k8s-teardown.sh` (código `0`, sin discos huérfanos) y `scripts/destroy.sh` completo (`63 destroyed`, resumen en ✅ y sin nada del laboratorio en AWS después). ⚠️ Sin probar con este stack: la caída de un worker entero.
+>
+> **Historial del stack anterior** (ingress-nginx, MongoDB y mongo-express, retirados el 2026-12-05): el laboratorio completo se validó el 2026-11-25 con Calico v3.28.0 y kernel 6.1. El 2026-12-01 se validaron con las versiones actuales el clúster base, el tráfico entre pods de distintos nodos e ingress-nginx (paso 4 de la guía y una regla Ingress real). El 2026-12-04 se validaron también el Deployment (paso 2), el EBS CSI driver (paso 3), la instalación de MongoDB (paso 5) y el estado del replica set (6.2). Ese mismo día se validaron la entrada por el Classic Load Balancer (paso 4) y la destrucción con clúster vivo (8, `63 destroyed`), esta última solo con ingress-nginx. El 2026-12-05 se validaron mongo-express por el CLB (7.1-7.3), con la regla Ingress en `k8s/mongo-express/ingress.yaml`, y `k8s-teardown.sh` con MongoDB y sus 3 discos (`✅ Nada pendiente en AWS fuera de Terraform`). ⚠️ La persistencia y el failover (6.3-6.6), el paso 7.4 (navegador) y `destroy.sh` completo con MongoDB y sus discos (8) no se han repetido todavía con Calico v3.33.1 y kernel 6.12.
 
 ## Inicio rápido
 
@@ -330,7 +339,7 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
    scripts/destroy.sh          # pide confirmación; con --yes no pregunta
    ```
 
-   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, validado el 2026-12-04; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mongodb-helm.md#8-destrucción-sin-huérfanos).
+   El script hace, en este orden y solo si el paso anterior salió bien: `scripts/k8s-teardown.sh` (releases de Helm, PVC y discos EBS, fuera de Terraform) → `terraform destroy` (esperado: `Resources: 63 destroyed`, validado el 2026-12-04; incluye el CLB) → `scripts/k8s-teardown.sh --sweep-only` (barrido final de discos huérfanos en AWS) → limpieza local. Termina con código `0` si no queda nada en Terraform ni en AWS. Detalle en la [guía del laboratorio, paso 8](docs/lab-k8s-mariadb-gateway.md#8-destrucción-sin-huérfanos).
 
    Si ejecutaste `terraform destroy` a mano, lanza igualmente `scripts/destroy.sh --yes`: ve el estado vacío, salta el teardown y el `destroy`, comprueba que no quedan instancias ni balanceadores y el barrido borra los discos huérfanos.
 
@@ -338,35 +347,35 @@ Revisado el 2026-12-01. Criterio: **estabilidad**, es decir, versiones con sopor
 
 ---
 
-## Laboratorio: MongoDB con Helm
+## Laboratorio: MariaDB y Gateway API con Helm
 
-Guía completa paso a paso, con las salidas reales: **[docs/lab-k8s-mongodb-helm.md](docs/lab-k8s-mongodb-helm.md)** (validada de principio a fin el 2026-11-25).
+Guía completa paso a paso: **[docs/lab-k8s-mariadb-gateway.md](docs/lab-k8s-mariadb-gateway.md)**. Pasos 1-7, el teardown y `destroy.sh` completo validados el 2026-12-05.
 
 | Paso | Qué se practica | Archivo |
 |---|---|---|
 | 2 | Deployment: aplicar, escalar, *rolling update*, `rollout undo`, autocuración | `k8s/01-nginx-deployment/nginx.yaml` (manifiesto propio) |
 | 3 | Discos EBS dinámicos: StorageClass `gp3` por defecto, cifrada, `WaitForFirstConsumer`, `reclaimPolicy: Delete` | `k8s/aws-ebs-csi-driver/custom-values.yaml` (chart 2.68.1) |
-| 4 | Ingress en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/ingress-nginx/custom-values.yaml` (chart 4.15.1) y `clb.tf` |
-| 5-6 | MongoDB como StatefulSet de 3 réplicas (replica set `rs0`), un PVC de 1 GiB por réplica, *failover* y persistencia | `k8s/mongodb/custom-values.yaml` (chart 16.5.45) |
-| 7 | mongo-express detrás del Ingress, con login obligatorio | `k8s/mongo-express/custom-values.yaml` (chart 7.0.0) y `k8s/mongo-express/ingress.yaml` (regla Ingress aparte) |
+| 4 | Gateway API (v1.6.3): GatewayClass, Gateway con HTTP y HTTPS (certificado autofirmado) en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/nginx-gateway-fabric/custom-values.yaml` (chart 2.8.1), `k8s/nginx-gateway-fabric/gateway.yaml` y `clb.tf` |
+| 5-6 | Un operador de Kubernetes: MariaDB 12.3 LTS como StatefulSet de 3 réplicas con replicación, un PVC de 1 GiB por réplica, *failover* automático y persistencia | `k8s/mariadb-operator/custom-values.yaml` y `k8s/mariadb/custom-values.yaml` (charts 26.10.2) |
+| 7 | phpMyAdmin detrás del Gateway, solo por HTTPS (HTTPRoute con redirección) y con login | `k8s/phpmyadmin/phpmyadmin.yaml` y `k8s/phpmyadmin/httproute.yaml` |
 | 8 | Destrucción sin huérfanos | `scripts/destroy.sh` (usa `scripts/k8s-teardown.sh`) |
 
-Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas**: MongoDB genera la suya en un Secret y mongo-express la recibe con `--set`.
+Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas ni claves**: mariadb-operator genera las de MariaDB en Secrets, phpMyAdmin las pide en su pantalla de login y el certificado TLS del Gateway se crea en la guía (paso 4.3).
 
 ```mermaid
 flowchart LR
-    U["PC"] -->|"mongo-express.lab.local (80)"| CLB["Classic LB (Terraform)"]
-    CLB -->|"30080"| NP["NodePort en cualquier worker"]
-    NP --> IC["ingress-nginx"] --> ME["mongo-express"] --> MH["mongodb-headless"]
-    MH --> M0["mongodb-0"] --> D0[("EBS 1 GiB")]
-    MH --> M1["mongodb-1"] --> D1[("EBS 1 GiB")]
-    MH --> M2["mongodb-2"] --> D2[("EBS 1 GiB")]
+    U["PC"] -->|"https://phpmyadmin.lab.local (443)"| CLB["Classic LB (Terraform)"]
+    CLB -->|"30443"| NP["NodePort en cualquier worker"]
+    NP --> GW["Gateway lab-gateway<br/>(NGINX Gateway Fabric)"] -->|"HTTPRoute"| PMA["phpMyAdmin"] --> PRI["mariadb-primary"]
+    PRI --> M0["mariadb-0 (primario)"] --> D0[("EBS 1 GiB")]
+    M0 -.->|"replicación"| M1["mariadb-1"] --> D1[("EBS 1 GiB")]
+    M0 -.->|"replicación"| M2["mariadb-2"] --> D2[("EBS 1 GiB")]
 ```
 
 **Avisos:**
 
-- ⚠️ Desde agosto de 2025 Bitnami solo publica gratis imágenes **`bitnamilegacy`**, congeladas y sin parches de seguridad. El chart de MongoDB está fijado en **16.5.45**, la última versión cuyas imágenes de serie existen en `bitnamilegacy`. Solo para laboratorio.
-- ⚠️ **ingress-nginx se retiró en marzo de 2026** y mongo-express está descontinuado: solo para pruebas. Además, ingress-nginx 4.15.1 solo se probó oficialmente hasta Kubernetes 1.35 (el clúster usa 1.36). Ver [Versiones y compatibilidad](#versiones-y-compatibilidad).
+- Todas las imágenes del laboratorio son **oficiales y mantenidas** (MariaDB, phpMyAdmin, NGINX Gateway Fabric). Se dejaron Bitnami (`bitnamilegacy`, congeladas) e ingress-nginx (retirado en marzo de 2026).
+- ⚠️ phpMyAdmin queda accesible desde internet a través del CLB: solo por HTTPS, con el usuario `lab` (sin permisos fuera de su base de datos) y destruyendo el clúster al acabar. Ver [Versiones y compatibilidad](#versiones-y-compatibilidad).
 - **Los discos de los PVC los crea Kubernetes, no Terraform**: `terraform destroy` no los borra. `scripts/k8s-teardown.sh` desinstala las releases, borra los PVC, espera a que el driver elimine los discos y, después, barre AWS buscando discos con las etiquetas `Project=<env_prefix>` y `ManagedBy=aws-ebs-csi-driver` (los discos raíz de Terraform no las llevan). Devuelve un código distinto de `0`, con un ❌, si queda algo o si no pudo comprobarlo (un fallo al consultar no cuenta como «vacío»). `scripts/destroy.sh` lo ejecuta antes y después de `terraform destroy`, y no destruye si el primer paso falla.
 
 ## Variables de entorno
@@ -427,7 +436,7 @@ Variables opcionales de `setup-kubeconfig.sh`: `K8S_CONTEXT` (`dev-k8s`), `SSH_K
 
 ## Endpoints / uso
 
-El servicio base es el propio clúster. El [laboratorio](#laboratorio-mongodb-con-helm) despliega además ingress-nginx y mongo-express, accesibles a través del CLB (`terraform output clb_dns_name`).
+El servicio base es el propio clúster. El [laboratorio](#laboratorio-mariadb-y-gateway-api-con-helm) despliega además un Gateway (NGINX Gateway Fabric) y phpMyAdmin, accesibles a través del CLB (`terraform output clb_dns_name`).
 
 ### Puertos expuestos (Security Groups)
 
@@ -437,7 +446,7 @@ El servicio base es el propio clúster. El [laboratorio](#laboratorio-mongodb-co
 | API Server: `https://<CP_PUBLIC_IP>:6443` | 6443/tcp | `0.0.0.0/0` y SG worker |
 | SSH a los workers: `ec2-user@<WORKER_PUBLIC_IP>` | 22/tcp | `0.0.0.0/0` |
 | HTTP/HTTPS del laboratorio: `http://<clb_dns_name>` | 80/tcp, 443/tcp | `0.0.0.0/0` (SG clb) |
-| NodePort de ingress-nginx en los workers | 30080/tcp, 30443/tcp | Solo SG clb (`worker_nodeport`). El resto de 30000–32767 queda cerrado |
+| NodePort del Gateway en los workers | 30080/tcp, 30443/tcp | Solo SG clb (`worker_nodeport`). El resto de 30000–32767 queda cerrado |
 | kubelet | 10250/tcp | SG cp hacia CP y workers |
 | etcd | 2379–2380/tcp | SG cp (self) |
 | kube-proxy health | 10256/tcp | SG worker (self) |
@@ -592,7 +601,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | `BucketAlreadyExists` al crear el bucket de scripts | `<env_prefix>-bootstrap-scripts` es un nombre global | Cambia `env_prefix` |
 | `InsufficientInstanceCapacity` o petición Spot no cumplida | Sin capacidad Spot para el tipo en la AZ, o `spot_max_price` por debajo del precio | Sube `spot_max_price`, cambia de tipo o de AZ |
 | `InvalidParameterCombination … not eligible for Free Tier` | Tipo de instancia no admitido por una cuenta en plan gratuito | Usa un tipo elegible (validado: `c7i-flex.large`, `m7i-flex.large`, `t3.small`…) |
-| Problemas del laboratorio (PVC `Pending`, `ImagePullBackOff` de Bitnami, 404 del ingress…) | — | Sección 9 de [docs/lab-k8s-mongodb-helm.md](docs/lab-k8s-mongodb-helm.md#9-resolución-de-problemas) |
+| Problemas del laboratorio (PVC `Pending`, Gateway sin `PROGRAMMED`, 404 de una HTTPRoute…) | — | Sección 9 de [docs/lab-k8s-mariadb-gateway.md](docs/lab-k8s-mariadb-gateway.md#9-resolución-de-problemas) |
 
 ## Seguridad
 
@@ -612,11 +621,11 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | Severidad | Riesgo | Dónde | Mitigación propuesta |
 |---|---|---|---|
 | Alta (aceptado) | SSH (22) y API Server (6443) abiertos a `0.0.0.0/0` | `cp_ssh`, `worker_ssh`, `cp_k8s_api` | Decisión aceptada para el laboratorio (nodos temporales, IP doméstica dinámica, la API exige certificado de cliente). En un entorno permanente: CIDR de administración `/32`, VPN o SSM Session Manager (el rol ya incluye `AmazonSSMManagedInstanceCore`) |
-| Media | mongo-express (laboratorio) es accesible desde Internet a través del CLB, por HTTP sin cifrar. Los NodePort ya solo admiten el SG del CLB | `clb.tf`, `clb_public` | Login obligatorio con contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: HTTPS en el Ingress y restringir el origen en `clb_public` |
-| Media | Imágenes `bitnamilegacy` e ingress-nginx sin parches de seguridad | `k8s/mongodb`, `k8s/ingress-nginx` | Solo laboratorio temporal |
+| Media | phpMyAdmin (laboratorio) es accesible desde Internet a través del CLB. Va por HTTPS con un certificado autofirmado (el HTTP redirige). Los NodePort solo admiten el SG del CLB | `clb.tf`, `clb_public`, `k8s/phpmyadmin/` | Login con el usuario `lab` (solo su base de datos), contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: certificado de una autoridad (cert-manager) y restringir el origen en `clb_public` |
 | Media | Nodos en subred pública con IP pública | `instances.tf`, `main.tf` | Subred privada con NAT, o acceso solo por SSM |
 | Media | Backend sin `encrypt` explícito (el bloqueo `use_lockfile` sí está activo). Nombre genérico que puede compartirse con otro proyecto | `providers.tf` | Activar cifrado; key específica del proyecto |
 | Media | Discos raíz sin `encrypted` explícito | `instances.tf` | `encrypted = true` en `root_block_device` |
+| Baja | Si la replicación de una réplica falla al repetir un `ALTER USER 'repl'`, el log del contenedor `mariadb` muestra la contraseña del usuario de replicación en claro (visto el 2026-12-05) | Logs de los pods de MariaDB (`kubectl logs`) | Laboratorio temporal: la contraseña muere con el clúster. No compartas esos logs. En un entorno permanente: limitar quién puede leer logs en el namespace |
 | Baja | `StrictHostKeyChecking=no` en `wait-for-cluster.sh` y `setup-kubeconfig.sh`, y `curl -k` en el healthz del worker | scripts | Aceptable en laboratorio (instancias nuevas en cada `apply`); endurecer para producción |
 | Baja | `.gitignore` no cubre `kubeconfig`, `*.pem`, `*.tfvars.json` ni `crash.log` | `.gitignore` | Ampliarlo. El kubeconfig contiene credenciales de administrador (`setup-kubeconfig.sh` lo guarda fuera del repo, en `~/.kube/`) |
 | Baja | Rutas personales en los defaults de las claves SSH | `variables.tf` | Sustituir por rutas propias en `terraform.tfvars` |
@@ -627,12 +636,12 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 |---|---|---|
 | 1 | Un único control-plane Spot con etcd en el disco raíz y sin backup: una interrupción pierde el clúster | Control-plane On-Demand o varios CP, y backup de etcd |
 | 1 | La cuota Spot de la cuenta (8 vCPU) no permite sustituir las 3 instancias a la vez | Sustituir los workers de uno en uno. Para el control-plane, `destroy` + `apply` (ver [Comandos útiles](#comandos-útiles)) |
-| 2 | Con 2 workers y anti-afinidad blanda, MongoDB coloca 2 réplicas en el mismo worker: si cae, el replica set pierde la mayoría | Un tercer worker y anti-afinidad estricta |
+| 2 | Con 2 workers y 3 réplicas, MariaDB coloca 2 pods en el mismo worker. ⚠️ La caída de un worker entero no se ha probado (sí la de un pod, validada el 2026-12-05) | Un tercer worker y `affinity.antiAffinityEnabled: true` en `k8s/mariadb/custom-values.yaml` |
 | 2 | El bootstrap usa `set -euo pipefail` y no reintenta `aws s3 cp` | Añadir reintentos en `bootstrap.sh.tpl` |
 | 2 | `most_recent = true` en la AMI no es reproducible entre despliegues | Fijar la AMI o su patrón completo |
 | 2 | Reglas CP↔CP (etcd, kubelet, VXLAN, BGP) pensadas para HA, innecesarias con un solo control-plane | Mantener solo las necesarias o activar HA |
 | 2 | `dev-k8s` y `eu-south-2` están fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region`, etiqueta `Project`) y en los defaults de `scripts/k8s-teardown.sh`. Si cambias `env_prefix` o `aws_region`, el barrido no encuentra los discos y siguen cobrando. `scripts/destroy.sh` lo detecta y se para antes de destruir; `k8s-teardown.sh` suelto no | Cambiarlos a mano junto con `terraform.tfvars` (aviso en la cabecera de ambos ficheros) o pasar `ENV_PREFIX` / `AWS_REGION` al script. A futuro: una sola fuente de los valores |
-| 2 | ingress-nginx está archivado (sin parches) y solo se probó oficialmente hasta Kubernetes 1.35 | Sustituirlo por un controlador mantenido y probarlo con el laboratorio completo |
+| 2 | `docs/arquitectura-infraestructura.drawio` aún muestra el stack anterior | Actualizar el diagrama en un PR aparte |
 | 3 | Cambiar un script en S3 no relanza las instancias, porque el `user_data` no cambia | Añadir un hash de los scripts al `user_data` o a un `triggers` |
 | 3 | `04-containerd.sh` hace `dnf update` completo en cada nodo nuevo (el `user_data` solo corre en el primer arranque): nodos creados en momentos distintos pueden quedar con versiones distintas. Sin pin de parche de kubelet, kubeadm ni containerd (Calico sí está fijado en `v3.33.1`, y `k8s_version` está limitado a las ramas que Calico prueba) | Fijar versiones de parche si se necesita reproducibilidad exacta. Revisar la tabla [Versiones y compatibilidad](#versiones-y-compatibilidad) al cambiar cualquier versión |
 | 3 | Sin pipeline CI/CD ni validaciones automáticas (`validate`, `tflint`, `shellcheck`, análisis de seguridad) | Añadir un pipeline con `fmt`, `validate`, `tflint`, `shellcheck` y un escáner de IaC |
