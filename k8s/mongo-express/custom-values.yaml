@@ -37,7 +37,7 @@ mongodbEnableAdmin: true
 mongodbAdminUsername: root
 
 # Login de la interfaz web (la contraseña llega con --set basicAuthPassword).
-# Imprescindible: el rango NodePort está abierto a internet.
+# Imprescindible: el CLB es público y cualquiera con su nombre DNS llega aquí.
 basicAuthUsername: admin
 
 # La regla Ingress NO la crea el chart: está en k8s/mongo-express/ingress.yaml

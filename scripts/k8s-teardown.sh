@@ -114,9 +114,11 @@ phase_kubernetes() {
   fi
 
   # 1. Aplicaciones (en orden inverso a la instalación)
-  if k get namespace "$LAB_NS" >/dev/null 2>&1; then
+  if k -n "$LAB_NS" get ingress mongo-express >/dev/null 2>&1; then
     k delete -f "$REPO_ROOT/k8s/mongo-express/ingress.yaml" --ignore-not-found >/dev/null
     echo "  ✅ Regla Ingress de mongo-express eliminada"
+  else
+    echo "  · La regla Ingress de mongo-express no existe"
   fi
   helm_uninstall "$LAB_NS" mongo-express
   helm_uninstall "$LAB_NS" mongodb
