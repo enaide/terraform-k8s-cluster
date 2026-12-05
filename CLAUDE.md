@@ -51,7 +51,30 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
    - todo dato sale de los archivos o de la salida real de un comando;
    - lo no comprobado se marca con ⚠️;
    - lo probado en un despliegue real se marca como *validado* con su fecha (formato `AAAA-MM-DD`).
-7. **Acciones irreversibles o hacia fuera**: `terraform apply/destroy`, `scripts/destroy.sh`, `git push`, `gh pr merge`, `helm install/uninstall`, `kubectl apply/delete` y cambios en AWS. Para todas ellas, confirma antes con el usuario salvo que te haya encargado ese flujo. `.claude/settings.json` las deja en modo "preguntar".
+7. **Acciones irreversibles o hacia fuera**: `terraform apply/destroy`, `scripts/destroy.sh`, `git push` (también el de una etiqueta), `gh pr merge`, `helm install/uninstall`, `kubectl apply/delete` y cambios en AWS. Para todas ellas, confirma antes con el usuario salvo que te haya encargado ese flujo. `.claude/settings.json` las deja en modo "preguntar".
+
+## Etiquetas de versión
+
+Formato **SemVer**: `vMAYOR.MENOR.PARCHE` (ej. `v2.1.0`). Sirve para cualquier cambio, no solo de stack.
+
+| Sube… | Cuándo | Desde `v2.0.0` |
+|---|---|---|
+| MAYOR | Cambia cómo se usa el laboratorio y lo anterior deja de valer (stack nuevo, pasos de la guía que cambian de raíz, variables de Terraform renombradas o quitadas) | `v3.0.0` |
+| MENOR | Se añade algo y lo anterior sigue igual (una aplicación, un script, un paso de la guía, una variable con valor por defecto) | `v2.1.0` |
+| PARCHE | Se arregla algo sin añadir nada (fallo en un script, versión de parche de una imagen, correcciones en la guía) | `v2.0.1` |
+
+- **Cuándo:** después del merge y solo si el usuario la aprueba; no toda fusión lleva etiqueta. Va directa sobre el último commit de `main`, nunca en un PR.
+- **Sin sufijo en el nombre** (en SemVer un guion significa versión preliminar): la descripción va en el mensaje.
+- **Siempre se sube:** una etiqueta solo local no sirve. Comprobar con `git ls-remote --tags origin`.
+- **Etiquetas antiguas:** `v1.0-mongodb-ingress` y `v2.0-mariadb-gateway` usan el formato anterior. No se renombran (ya están publicadas). La siguiente parte de `v2.0.0`.
+
+```bash
+# Formato SemVer: vMAYOR.MENOR.PARCHE (ej. v2.1.0). Sin sufijo: la descripción va en -m.
+git switch main && git pull --ff-only --prune
+git tag -a vMAYOR.MENOR.PARCHE -m "<qué cambia en esta versión>"
+git push origin vMAYOR.MENOR.PARCHE
+git ls-remote --tags origin        # la línea ^{} debe apuntar al último commit de main
+```
 
 ## Coherencia: qué revisar cuando cambias algo
 
@@ -87,7 +110,7 @@ SC=$(ls ~/.vscode/extensions/timonwong.shellcheck-*/binaries/linux/x64/shellchec
 
 ## Automatismos de Claude Code en este repo
 
-- **Comando `/flujo-pr <cambio>`** (`.claude/skills/flujo-pr/SKILL.md`): el flujo completo de un cambio, de la rama al merge, con 4 paradas para que el usuario apruebe (plan, commit, push y PR, merge). Solo lo lanza el usuario.
+- **Comando `/flujo-pr <cambio>`** (`.claude/skills/flujo-pr/SKILL.md`): el flujo completo de un cambio, de la rama al merge y la etiqueta, con 5 paradas para que el usuario apruebe (plan, commit, push y PR, merge, etiqueta). Solo lo lanza el usuario.
 - **Estilo de los PR:** `.claude/skills/flujo-pr/estilo-pr.md` (manifiesto) y `.github/pull_request_template.md` (esqueleto). Se aplica también a los PR fuera de `/flujo-pr`.
 
 `.claude/settings.json` define:
