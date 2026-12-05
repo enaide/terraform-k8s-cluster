@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API **v1.6.3** (canal Standard) con **NGINX Gateway Fabric 2.8.1** · **MariaDB 12.3.4** (LTS) con **mariadb-operator 26.10.2** · **phpMyAdmin 5.2.3** · AWS EBS CSI driver 2.68.1. Sustituye desde el 2026-12-05 a ingress-nginx, MongoDB y mongo-express |
-| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. ⚠️ Sin probar: `scripts/destroy.sh` completo con este stack y la caída de un worker entero |
+| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. `scripts/destroy.sh` completo también validado el 2026-12-05. ⚠️ Sin probar: la caída de un worker entero |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -712,7 +712,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 |---|---|
 | `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
 
-> **Estado de la validación**: `scripts/k8s-teardown.sh --yes` con el stack nuevo, **validado el 2026-12-05** sobre el clúster vivo: borró todo en 57 s (3 PVC y sus discos incluidos), terminó con código `0` y dejó solo los namespaces del sistema; repetido sin nada instalado, también `0`. ⚠️ `scripts/destroy.sh` completo (con `terraform destroy`) se validó el 2026-12-04 con el stack anterior; con este stack no se ha ejecutado. Su parte de AWS no cambia.
+> **Estado de la validación**: `scripts/k8s-teardown.sh --yes` con el stack nuevo, **validado el 2026-12-05** sobre el clúster vivo: borró todo en 57 s (3 PVC y sus discos incluidos), terminó con código `0` y dejó solo los namespaces del sistema; repetido sin nada instalado, también `0`. `scripts/destroy.sh` completo (con `terraform destroy`) con este stack, validado el 2026-12-05: después, `terraform state list` vacío y ni instancias, balanceadores, discos, snapshots, VPC, grupos de seguridad ni parámetros SSM del laboratorio en AWS; `/etc/hosts` limpio.
 
 **8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
