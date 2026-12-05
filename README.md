@@ -168,7 +168,14 @@ flowchart TB
 
 ```text
 terraform-bootcamp/
-├── .gitignore                  # .terraform, *.tfstate, *.tfvars, tfplan, runbook local
+├── .claude/
+│   ├── settings.json           # Claude Code: permisos y hooks del proyecto
+│   ├── hooks/                  # bloquear-edicion-en-main.sh, terraform-fmt.sh
+│   └── skills/flujo-pr/        # comando /flujo-pr y estilo de los PR (estilo-pr.md)
+├── .github/
+│   └── pull_request_template.md # esqueleto de la descripción de los PR
+├── .gitignore                  # .terraform, *.tfstate, *.tfvars, tfplan, runbook local, ajustes locales de Claude
+├── CLAUDE.md                   # reglas de trabajo para Claude Code
 ├── README.md
 ├── iam.tf                      # roles, políticas e instance profiles por tipo de nodo
 ├── instances.tf                # AMI, key pair, EC2 control-plane y workers, parámetros SSM

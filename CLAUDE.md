@@ -44,7 +44,7 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
 2. **Commits y PR en español.**
 3. **Los PR se fusionan con rebase:** `gh pr merge <n> --rebase --delete-branch`, nunca squash.
    - Solo fusiona Claude cuando el usuario le encarga el flujo completo de ese PR.
-   - Después: `git switch main && git pull --ff-only --prune` y borrar la rama local.
+   - Después: `git switch main && git pull --ff-only --prune` y borrar la rama local. El rebase cambia los identificadores de los commits: usa `git branch -D` solo si `git diff <rama> main` sale vacío.
 4. **No subas** `.vscode/`, `terraform.tfvars`, `*.tfstate`, `tfplan`, `RUNBOOK-k8s-lab.md` ni `docs/guia-flujo-git-pr-roles.md` (están en `.gitignore`; son locales).
 5. **Contraseñas:** nunca en archivos. MongoDB la genera en un Secret y mongo-express la recibe con `--set`.
 6. **No inventes:**
@@ -88,6 +88,9 @@ SC=$(ls ~/.vscode/extensions/timonwong.shellcheck-*/binaries/linux/x64/shellchec
   - qué **no** se probó, por ejemplo "sin probar en un clúster vivo".
 
 ## Automatismos de Claude Code en este repo
+
+- **Comando `/flujo-pr <cambio>`** (`.claude/skills/flujo-pr/SKILL.md`): el flujo completo de un cambio, de la rama al merge, con 4 paradas para que el usuario apruebe (plan, commit, push y PR, merge). Solo lo lanza el usuario.
+- **Estilo de los PR:** `.claude/skills/flujo-pr/estilo-pr.md` (manifiesto) y `.github/pull_request_template.md` (esqueleto). Se aplica también a los PR fuera de `/flujo-pr`.
 
 `.claude/settings.json` define:
 
