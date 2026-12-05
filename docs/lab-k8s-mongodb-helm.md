@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Validado | 2026-11-25, de principio a fin sobre un despliegue real (`apply` → guía → script → `destroy`), con Kubernetes `v1.36.6`, Calico `v3.28.0` y kernel 6.1 |
-| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover) y 7 (mongo-express) no se han repetido con ellas. El paso 8 (`destroy.sh`) se validó con clúster vivo el 2026-12-04, pero solo con ingress-nginx: ⚠️ falta probarlo con MongoDB y sus discos (PVC). **Desde el 2026-12-04 la entrada es un Classic Load Balancer (CLB)** creado por Terraform (`clb.tf`), en lugar de un NLB, porque la cuenta (plan Free) rechaza el NLB. Validado con un despliegue real el 2026-12-04: pasos 1.1-1.2 (`63 added`), 4.1-4.3 por el CLB y 8 (`destroy.sh`, `63 destroyed`). ⚠️ Los pasos 7.3 y 7.4 (mongo-express por el CLB) no se han repetido. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
+| Versiones actuales | Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. Validados el 2026-12-01: clúster base, red entre nodos e ingress-nginx (paso 4). Validados el 2026-12-04: pasos 1.3, 2, 3, 4.2-4.3, 5 y 6.2. ⚠️ Los pasos 6.3-6.6 (persistencia y failover) y 7 (mongo-express) no se han repetido con ellas. El paso 8 (`destroy.sh`) se validó con clúster vivo el 2026-12-04, pero solo con ingress-nginx: ⚠️ falta probarlo con MongoDB y sus discos (PVC). **Desde el 2026-12-04 la entrada es un Classic Load Balancer (CLB)** creado por Terraform (`clb.tf`), en lugar de un NLB, porque la cuenta (plan Free) rechaza el NLB. Validado con un despliegue real el 2026-12-04: pasos 1.1-1.2 (`63 added`), 4.1-4.3 por el CLB y 8 (`destroy.sh`, `63 destroyed`). El 2026-12-05 se validaron los pasos 3, 4.1, 5 y 7.1-7.3 (mongo-express por el CLB, con la regla Ingress separada del chart) y la fase de Kubernetes de `k8s-teardown.sh` con MongoDB y sus 3 PVC. ⚠️ El paso 7.4 (navegador) no se ha repetido. Ver [Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MongoDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -150,7 +150,7 @@ aws ec2 describe-instances --profile dev --region eu-south-2 --filters "Name=tag
 
 ## 2. Prueba 1 — Deployment
 
-Único manifiesto propio: `k8s/01-nginx-deployment/nginx.yaml` (Deployment de 3 réplicas con recursos y *probes*, más un Service ClusterIP).
+Manifiesto propio: `k8s/01-nginx-deployment/nginx.yaml` (Deployment de 3 réplicas con recursos y *probes*, más un Service ClusterIP).
 
 **2.1 · Crear el namespace y aplicar**
 ```bash
@@ -488,10 +488,11 @@ Valores: `k8s/mongo-express/custom-values.yaml` (chart comunitario `cowboysysop/
 
 | Valor | Qué hace |
 |---|---|
+| `fullnameOverride: mongo-express` | Nombre fijo para los recursos del chart, sea cual sea el nombre de la release. La regla Ingress (`k8s/mongo-express/ingress.yaml`) apunta al Service `mongo-express`: sin este valor, una release con otro nombre crearía `<release>-mongo-express` y la regla no lo encontraría |
 | `mongodbServer` | Los 3 miembros (`mongodb-N.mongodb-headless.lab.svc.cluster.local`). El driver descubre el replica set y sigue al primario (validado tras un failover) |
 | `mongodbEnableAdmin: true` / `mongodbAdminUsername: root` | Conexión como root. La contraseña llega con `--set` |
 | `basicAuthUsername: admin` | Login de la web. La contraseña llega con `--set` |
-| `ingress` | `ingressClassName: nginx`, host `mongo-express.lab.local`, ruta `/` |
+| `ingress.enabled: false` | El chart **no** crea la regla Ingress. Está aparte, en `k8s/mongo-express/ingress.yaml` (clase `nginx`, host `mongo-express.lab.local`, ruta `/` → Service `mongo-express:8081`), y se aplica con `kubectl` en 7.2 |
 
 > **Por qué `--set` y no `existingSecret: mongodb`:** el chart buscaría en ese Secret `site-cookie-secret`, `site-session-secret` y `basic-auth-password`, que no existen, y el pod no arrancaría. Además, buscaría la contraseña de root en `mongodb-admin-password`, pero el Secret `mongodb` la guarda en `mongodb-root-password`.
 
@@ -515,6 +516,14 @@ helm upgrade --install mongo-express cowboysysop/mongo-express --kube-context de
 |---|---|
 | `ME_WEB_PASSWORD: vacía, repite 7.1` (o `MONGODB_ROOT_PASSWORD: …`) | Estás en otra terminal y la variable no existe. No se ha instalado nada: repite 7.1 y luego 7.2 |
 
+Aplica la regla Ingress, que está en un archivo aparte. Hazlo **después** del `helm`: el Ingress envía el tráfico al Service `mongo-express`, que crea el chart.
+```bash
+kubectl --context dev-k8s apply -f k8s/mongo-express/ingress.yaml
+```
+| Esperado |
+|---|
+| `ingress.networking.k8s.io/mongo-express created` |
+
 ```bash
 kubectl -n lab get pods,ingress
 ```
@@ -537,7 +546,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -H "Host: mongo-express.lab.local" http
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" -u "admin:$ME_WEB_PASSWORD" -H "Host: mongo-express.lab.local" http://<CLB_DNS>/
 ```
-| Esperado (validado el 2026-11-25 por los workers; ⚠️ por el CLB sin validar) | Por qué |
+| Esperado (validado el 2026-11-25 por los workers y el 2026-12-05 por el CLB) | Por qué |
 |---|---|
 | `401` sin login y `200` con login | El ingress envía por el host a mongo-express, y este exige autenticación |
 | Sin la cabecera `Host`: `404` | Ninguna regla Ingress coincide |
@@ -578,7 +587,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 
 | Fase | Qué hace |
 |---|---|
-| 1 · Kubernetes (si el clúster responde) | `helm uninstall` de mongo-express, mongodb e ingress-nginx. Borra el Deployment de prueba. **Borra los PVC** (`helm uninstall` no borra los de un StatefulSet). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces. Avisa si hay algún Service `LoadBalancer` |
+| 1 · Kubernetes (si el clúster responde) Borra la regla Ingress de mongo-express (`kubectl delete -f`). `helm uninstall` de mongo-express, mongodb e ingress-nginx. Borra el Deployment de prueba. **Borra los PVC** (`helm uninstall` no borra los de un StatefulSet). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces. Avisa si hay algún Service `LoadBalancer` |
 | 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los discos `available` y los snapshots (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
 | Resultado | Código `0` si no queda nada; `1` si queda algo o no se pudo comprobar (fallo al consultar Kubernetes o AWS). Si una orden falla antes (o pulsas Ctrl+C), se corta con el código de esa orden y el aviso `❌ El script se cortó antes de terminar`. Con Ctrl+C también avisa y termina por la señal, así que `destroy.sh` se para. Si no puede consultar los PVs, **no** desinstala el driver |
 
@@ -627,6 +636,7 @@ kubectl config use-context minikube
 | `curl` al CLB: `Could not resolve host` | El nombre DNS de un balanceador recién creado puede tardar unos minutos en existir | Espera y repite |
 | `curl` al CLB sin respuesta, o workers `OutOfService` en 4.3 | ingress-nginx no está instalado o su pod no está listo, o los NodePort no coinciden con `clb.tf` | `kubectl -n ingress-nginx get pods,svc`: debe salir `80:30080/TCP,443:30443/TCP` |
 | `404` en mongo-express | Falta la cabecera `Host`, o la línea de `/etc/hosts` no apunta a una IP actual del CLB (puede cambiar) | 7.3 / 7.4 |
+| `404` en mongo-express y `kubectl -n lab get ingress` no muestra nada | No se aplicó `k8s/mongo-express/ingress.yaml`, o se aplicó **antes** de un `helm upgrade` cuyo chart todavía tenía el Ingress (`ingress.enabled: true`): Helm borra el Ingress que deja de generar, aunque lo hayas aplicado tú | `kubectl --context dev-k8s apply -f k8s/mongo-express/ingress.yaml` (siempre **después** del `helm`) |
 | `503` en mongo-express | Pod de mongo-express no listo | `kubectl -n lab get pods`; `kubectl -n lab logs deploy/mongo-express` |
 | mongo-express no conecta | Contraseña de root mal pasada | Repite 7.1 y 7.2 en la misma terminal |
 | `secrets "mongo-express" not found` | Se pidió la contraseña web antes de instalar mongo-express (7.2) | Haz 7.2 primero o usa `echo "$ME_WEB_PASSWORD"` |
@@ -651,7 +661,8 @@ kubectl config use-context minikube
 | `k8s/aws-ebs-csi-driver/custom-values.yaml` | Driver EBS 2.68.1: región, etiquetas y StorageClass `gp3` |
 | `k8s/ingress-nginx/custom-values.yaml` | ingress-nginx 4.15.1: NodePort 30080/30443 |
 | `k8s/mongodb/custom-values.yaml` | MongoDB 16.5.45: replica set de 3, `bitnamilegacy`, gp3 1 GiB |
-| `k8s/mongo-express/custom-values.yaml` | mongo-express 7.0.0: replica set, login e Ingress |
+| `k8s/mongo-express/custom-values.yaml` | mongo-express 7.0.0: replica set y login (Ingress desactivado en el chart) |
+| `k8s/mongo-express/ingress.yaml` | Regla Ingress de mongo-express (host `mongo-express.lab.local` → Service `mongo-express:8081`) |
 | `scripts/destroy.sh` | Destrucción completa con controles entre pasos (paso 8) |
 | `scripts/k8s-teardown.sh` | Destrucción de lo que Terraform no controla (lo usa `destroy.sh`) |
 | `iam.tf`, `instances.tf`, `variables.tf` | Política EBS CSI, IMDS y tipo de worker |
