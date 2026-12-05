@@ -26,7 +26,7 @@ EOF
 echo "[05-kubernetes] Repositorio configurado"
 
 # Verificar que el repo es alcanzable antes de intentar instalar
-if ! dnf repolist | grep -q "kubernetes"; then
+if ! grep -q "kubernetes" < <(dnf repolist); then
   echo "[05-kubernetes] ERROR: repositorio kubernetes no disponible" >&2
   dnf repolist
   exit 1

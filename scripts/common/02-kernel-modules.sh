@@ -23,7 +23,7 @@ echo "[02-kernel-modules] br_netfilter cargado"
 # CORRECCIÓN: verificar cada módulo por separado con grep de línea completa
 # para evitar falsos positivos con nombres similares (ej. overlay_fs)
 for mod in overlay br_netfilter; do
-  if ! lsmod | awk '{print $1}' | grep -qx "$mod"; then
+  if ! grep -qx "$mod" < <(lsmod | awk '{print $1}'); then
     echo "[02-kernel-modules] ERROR: módulo '$mod' no está cargado"
     echo "[02-kernel-modules] lsmod completo:"
     lsmod
