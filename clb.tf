@@ -19,15 +19,7 @@
 # app es ingress-nginx. Por eso basta un balanceador para todas las aplicaciones.
 # ─────────────────────────────────────────────────────────────────────────────
 
-locals {
-  # Puerto del CLB hacia fuera → NodePort de ingress-nginx en los workers.
-  # ⚠️ Los NodePort deben coincidir con k8s/ingress-nginx/custom-values.yaml
-  #    (controller.service.nodePorts.http / https).
-  clb_ports = {
-    http  = { listener = 80, node_port = 30080 }
-    https = { listener = 443, node_port = 30443 }
-  }
-}
+# Los puertos (80→30080, 443→30443) están en locals.tf → local.clb_ports.
 
 # ── Security group del CLB ────────────────────────────────────────────────────
 # En modo TCP el CLB abre él mismo la conexión hacia el worker: el worker ve
