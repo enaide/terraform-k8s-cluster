@@ -33,4 +33,13 @@ locals {
   # Se calcula a partir de las instancias reales, así sigue al `count` de
   # aws_instance.worker sin tener que tocar este valor.
   expected_nodes = 1 + length(aws_instance.worker)
+
+  # ── Puertos del Classic Load Balancer (consumido en clb.tf) ─────────────────
+  # Puerto del CLB hacia fuera → NodePort de ingress-nginx en los workers.
+  # ⚠️ Los NodePort deben coincidir con k8s/ingress-nginx/custom-values.yaml
+  #    (controller.service.nodePorts.http / https).
+  clb_ports = {
+    http  = { listener = 80, node_port = 30080 }
+    https = { listener = 443, node_port = 30443 }
+  }
 }
