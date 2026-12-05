@@ -14,8 +14,9 @@
 #   1. Kubernetes (si el contexto responde): borra phpMyAdmin, sus rutas y el
 #      Gateway, desinstala las releases de Helm (MariaDB antes que su operador),
 #      borra los PVC de discos EBS, espera a que el driver borre los discos y
-#      desinstala el driver al final. Los CRD de Gateway API se quedan: no
-#      crean nada en AWS y desaparecen con el clúster.
+#      desinstala el driver al final. Los CRD de Gateway API y los de NGINX
+#      Gateway Fabric (*.gateway.nginx.org; Helm no borra los CRD de un chart)
+#      se quedan: no crean nada en AWS y desaparecen con el clúster.
 #   2. AWS (siempre): busca discos y snapshots con las etiquetas propias del
 #      driver (Project=<ENV_PREFIX>, ManagedBy=aws-ebs-csi-driver) y borra los
 #      que estén libres. Los discos raíz de Terraform no llevan esas etiquetas.
@@ -135,9 +136,26 @@ phase_kubernetes() {
     k delete -f "$REPO_ROOT/k8s/phpmyadmin/phpmyadmin.yaml" --ignore-not-found >/dev/null
     echo "  ✅ phpMyAdmin eliminado (si existía)"
   fi
-  # MariaDB antes que su operador: al borrar el recurso "MariaDB", el operador
-  # retira el StatefulSet. Sin operador, el borrado se quedaría atascado.
+  # MariaDB antes que su operador. Al borrar el recurso "MariaDB", Kubernetes
+  # borra lo que cuelga de él (StatefulSet, Services, User, Grant, Database).
+  # User, Grant y Database llevan un finalizer que solo quita el operador: hay
+  # que esperar a que desaparezcan ANTES de desinstalarlo, o se quedan
+  # atascados y bloquean el borrado de los CRD y del namespace.
   helm_uninstall "$LAB_NS" mariadb
+  if k get crd users.k8s.mariadb.com >/dev/null 2>&1; then
+    k wait --for=delete -n "$LAB_NS" --all --timeout=120s \
+      users.k8s.mariadb.com grants.k8s.mariadb.com databases.k8s.mariadb.com >/dev/null
+    echo "  ✅ Usuarios, permisos y bases de datos de MariaDB retirados por el operador"
+  fi
+  # El operador crea un ClusterRoleBinding "mariadb-lab-<id>:auth-delegator"
+  # por cada MariaDB. Es de todo el clúster y su dueño vive en un namespace,
+  # así que Kubernetes no lo borra en cascada: se borra aquí, por nombre.
+  local crb
+  while read -r crb; do
+    [[ -z "$crb" ]] && continue
+    k delete "$crb" --ignore-not-found >/dev/null
+    echo "  ✅ ${crb#*/} eliminado"
+  done < <(k get clusterrolebinding -o name | grep -E "^clusterrolebinding.rbac.authorization.k8s.io/mariadb-${LAB_NS}-[0-9a-f]+:auth-delegator$" || true)
   helm_uninstall "$OPERATOR_NS" mariadb-operator
   helm_uninstall "$OPERATOR_NS" mariadb-operator-crds
   # El Gateway antes que NGINX Gateway Fabric: así el controlador retira el
@@ -160,7 +178,7 @@ phase_kubernetes() {
 
   # 3. PVC: helm uninstall NO borra los PVC de un StatefulSet. Se borran todos
   #    los PVC ligados a discos EBS (en cualquier namespace) y los de "lab".
-  local line pv claim policy
+  local pv claim policy
   while read -r pv claim policy; do
     [[ -z "$pv" ]] && continue
     k delete pvc -n "${claim%%/*}" "${claim##*/}" --ignore-not-found --wait=false >/dev/null

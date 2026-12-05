@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API **v1.6.3** (canal Standard) con **NGINX Gateway Fabric 2.8.1** · **MariaDB 12.3.4** (LTS) con **mariadb-operator 26.10.2** · **phpMyAdmin 5.2.3** · AWS EBS CSI driver 2.68.1. Sustituye desde el 2026-12-05 a ingress-nginx, MongoDB y mongo-express |
-| Validado | Pasos 1-3 (infraestructura, Deployment y EBS CSI): sin cambios respecto al stack anterior, validados el 2026-12-04 con Kubernetes `v1.36.7`, Calico `v3.33.1` y kernel 6.12. ⚠️ **Pasos 4-8 sin validar en un clúster vivo**: los manifiestos y valores se comprobaron el 2026-12-05 con `helm template` sobre los charts fijados y contra el esquema de los CRD (Gateway API v1.6.3 y mariadb-operator 26.10.2), y los nombres de objetos se sacaron del código fuente de cada proyecto. Las salidas "Esperado" de esos pasos salen de la documentación oficial, no de una ejecución real |
+| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y teardown. ⚠️ Sin probar: el paso 7.5 (navegador y `/etc/hosts`), `scripts/destroy.sh` completo con este stack y la caída de un worker entero |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -110,7 +110,7 @@ Estos cambios **ya están en el repositorio**. Aquí se explica qué hacen y có
 | `iam.tf` | `aws_iam_role_policy_attachment.worker_ebs_csi` → `AmazonEBSCSIDriverPolicyV2`, **solo en el rol de los workers** | El controlador del driver crea, adjunta y borra discos. Corre solo en los workers porque no tolera el *taint* del control plane. La política V2 solo puede gestionar volúmenes con `ebs.csi.aws.com/cluster=true`, así que no puede borrar los discos raíz |
 | `instances.tf` | `metadata_options` (IMDSv2 `required`, `http_put_response_hop_limit = 2`) en todas las instancias | Los pods del driver están a un salto de la máquina y necesitan el servicio de metadatos |
 | `clb.tf` y `security_group_rules.tf` | Classic Load Balancer público con listeners TCP 80 → 30080 y 443 → 30443 hacia los dos workers. La regla `worker_nodeport` solo abre 30080/30443 al security group del CLB | Una sola entrada para todas las apps, que Terraform crea y borra. Nadie puede saltarse el CLB entrando por la IP de un worker |
-| `variables.tf` / `terraform.tfvars` | `worker_instance_type = "c7i-flex.large"` (4 GB) | Con `t3.small` (2 GB) no caben con margen 3 réplicas de base de datos + Gateway + operador + driver. ⚠️ El consumo con el stack nuevo no se ha medido: la suma de *requests* de los valores del repositorio es parecida a la del stack anterior (validado con 4 GB: el worker más cargado pedía 898 Mi) |
+| `variables.tf` / `terraform.tfvars` | `worker_instance_type = "c7i-flex.large"` (4 GB) | Con `t3.small` (2 GB) no caben con margen 3 réplicas de base de datos + Gateway + operador + driver. Medido el 2026-12-05 con todo el laboratorio: el worker más cargado (2 réplicas de MariaDB) pedía 1000 Mi de *requests* (26 %) y sumaba 3168 Mi de *limits* (85 %); el otro, 488 Mi (13 %) y 1344 Mi (36 %) |
 
 > `c7i-flex.large` ya es el valor por defecto de `worker_instance_type` en `variables.tf`: no hace falta ponerlo en `terraform.tfvars`.
 >
@@ -318,7 +318,7 @@ kubectl get pv
 
 ## 4. Gateway API con NGINX Gateway Fabric
 
-> ⚠️ **Paso sin validar en un clúster vivo.** Valores y manifiestos comprobados con `helm template` (chart 2.8.1) y contra el esquema de Gateway API v1.6.3. NGINX Gateway Fabric 2.8.1 declara soporte para Kubernetes 1.32+ (el clúster usa 1.36).
+> Paso validado el 2026-12-05 (Kubernetes 1.36.7). NGINX Gateway Fabric 2.8.1 declara soporte para Kubernetes 1.32+.
 
 Archivos: `k8s/nginx-gateway-fabric/custom-values.yaml` (chart) y `k8s/nginx-gateway-fabric/gateway.yaml` (el Gateway).
 
@@ -349,7 +349,7 @@ kubectl get crd -o name | grep gateway.networking.k8s.io
 ```
 | Esperado |
 |---|
-| 10 CRD, entre ellos `gatewayclasses`, `gateways`, `httproutes` y `referencegrants` (el fichero v1.6.3 contiene 10, comprobado el 2026-12-05) |
+| `10` CRD, entre ellos `gatewayclasses`, `gateways`, `httproutes` y `referencegrants`. El `apply` crea además una `ValidatingAdmissionPolicy` y su *binding*, `safe-upgrades.gateway.networking.k8s.io`. Según sus reglas, rechaza instalar encima los CRD del canal *experimental* y los de versiones antiguas (mensaje: `Installing CRDs with version before v1.5.0 is prohibited by default`) (validado el 2026-12-05) |
 
 **4.2 · Instalar NGINX Gateway Fabric**
 ```bash
@@ -363,7 +363,7 @@ kubectl get gatewayclass
 ```
 | Esperado |
 |---|
-| Pod `ngf-nginx-gateway-fabric-…` `Running` (es el controlador; todavía no hay nginx) y GatewayClass `nginx` con `ACCEPTED True` |
+| Pod `ngf-nginx-gateway-fabric-…` `1/1 Running` (es el controlador; todavía no hay nginx), un pod `ngf-nginx-gateway-fabric-cert-generator-…` `Completed` (un Job del chart que genera los certificados internos entre el controlador y sus nginx) y GatewayClass `nginx` con `ACCEPTED True` (validado el 2026-12-05) |
 
 **4.3 · Crear el certificado TLS del Gateway** (autofirmado, válido 7 días)
 
@@ -426,17 +426,17 @@ curl -s -o /dev/null -w "%{http_code}\n" --max-time 5 http://<IP_worker_1>:30080
 ```
 | Esperado | Por qué |
 |---|---|
-| Los dos workers `InService` (unos 30 s después de crear el Gateway: 3 comprobaciones seguidas cada 10 s) | Con `externalTrafficPolicy: Cluster` responde también el worker que no tiene el pod nginx |
-| `404` por el nombre del CLB, **sin** `:30080` | Todavía no hay ninguna HTTPRoute: el servidor por defecto del Gateway responde `404` |
-| Directo a un worker por `:30080`: `000` (*timeout*) | La regla `worker_nodeport` solo acepta tráfico del CLB. Es correcto (validado el 2026-12-04) |
+| Los dos workers `InService` | Con `externalTrafficPolicy: Cluster` responde también el worker que no tiene el pod nginx. Medido el 2026-12-05: entre 45 s y algo más de 1 min después de crear el Gateway (el CLB exige varias comprobaciones seguidas). Si salen `OutOfService`, espera y repite |
+| `404` por el nombre del CLB, **sin** `:30080` | Todavía no hay ninguna HTTPRoute: el servidor por defecto del Gateway responde `404` (validado el 2026-12-05) |
+| Directo a un worker por `:30080`: `000` (*timeout*) | La regla `worker_nodeport` solo acepta tráfico del CLB. Es correcto (validado el 2026-12-05) |
 
-> Por HTTPS sin un nombre conocido (`curl -k https://<CLB_DNS>/`) el Gateway **corta la conexión TLS** (`curl` devuelve `000` y un error de *handshake*) en lugar de dar `404`: su servidor HTTPS por defecto usa `ssl_reject_handshake on` (código de NGINX Gateway Fabric 2.8.1). Por HTTPS hay que llamar siempre por el nombre de la app (paso 7.3).
+> Por HTTPS con un nombre que no tiene ruta (`curl -k https://<CLB_DNS>/`) también sale `404`, y el certificado que presenta el Gateway es el `*.lab.local` del paso 4.3 (validado el 2026-12-05). Mientras los workers estén `OutOfService`, `curl` devuelve `000`: el CLB todavía no tiene a quién enviar.
 
 ---
 
 ## 5. MariaDB 12.3 con mariadb-operator (3 réplicas)
 
-> ⚠️ **Paso sin validar en un clúster vivo.** Valores comprobados con `helm template` (charts 26.10.2) y el recurso `MariaDB` contra el esquema de su CRD.
+> Paso validado el 2026-12-05.
 
 Archivos: `k8s/mariadb-operator/custom-values.yaml` (el operador) y `k8s/mariadb/custom-values.yaml` (la base de datos).
 
@@ -446,7 +446,7 @@ Archivos: `k8s/mariadb-operator/custom-values.yaml` (el operador) y `k8s/mariadb
 |---|---|---|---|
 | `mariadb-operator-crds` | `mariadb-operator-crds` | `mariadb-operator` | Los tipos nuevos: `MariaDB`, `Database`, `User`, `Backup`… |
 | `mariadb-operator` | `mariadb-operator` | `mariadb-operator` | El operador, su *webhook* (valida los recursos antes de guardarlos) y su *cert-controller* (le genera el certificado; no hace falta cert-manager) |
-| `mariadb` | `mariadb-cluster` | `lab` | **Un solo** recurso `MariaDB`. Todo lo demás lo crea el operador |
+| `mariadb` | `mariadb-cluster` | `lab` | Dos recursos: el `MariaDB` y la plantilla de copia `PhysicalBackup` `mariadb-replica-bootstrap`. Todo lo demás lo crea el operador |
 
 | Valor (`k8s/mariadb/custom-values.yaml`) | De serie | Laboratorio | Por qué |
 |---|---|---|---|
@@ -455,6 +455,8 @@ Archivos: `k8s/mariadb-operator/custom-values.yaml` (el operador) y `k8s/mariadb
 | `mariadb.replicas` | `3` | `3` | Un primario y dos réplicas |
 | `mariadb.galera.enabled` | `true` | `false` | Galera es multi-primario y más complejo. Aquí, replicación clásica primario → réplicas |
 | `mariadb.replication` | — | `enabled: true`, `primary.autoFailover: true` | Replicación semisíncrona (de serie en el operador) y cambio de primario automático si cae |
+| `mariadb.replication.replica` | Recuperación desactivada | `bootstrapFrom` → plantilla `mariadb-replica-bootstrap` y `recovery.enabled: true` | **Recuperación automática de réplicas.** Tras un *failover*, el antiguo primario puede volver con el error 1236 (pide al nuevo primario transacciones que su binlog no tiene) y se reinicia en bucle. Visto en el clúster el 2026-12-05 sin esta opción. Con ella, el operador hace una copia física de una réplica sana y rehace con ella la réplica rota (sección *Replica recovery* de la documentación del operador; validado el 2026-12-05, paso 6.6) |
+| `physicalBackups` | — | Plantilla `replica-bootstrap`: PVC `gp3` de `2Gi`, `schedule.suspend: true`, `target: PreferReplica` | La copia que usa la recuperación. No hace copias programadas: el operador la usa solo para rehacer una réplica. Mientras dura, crea un disco temporal de 2 GiB y lo borra al terminar |
 | `mariadb.rootPasswordSecretKeyRef` | `generate: true` | Secret `mariadb-root`, clave `password`, `generate: true` | El operador genera la contraseña de root |
 | `mariadb.database` / `username` / `passwordSecretKeyRef` | — | Base de datos `lab`, usuario `lab`, Secret `mariadb-lab` (`generate: true`) | Usuario con permisos **solo** sobre `lab`. Es el que entra por phpMyAdmin: root nunca entra por la web |
 | `mariadb.storage` | `1Gi` | `1Gi` en `gp3` | Mínimo de gp3: menos coste |
@@ -476,7 +478,7 @@ kubectl -n mariadb-operator get pods
 |---|
 | 3 pods `Running`: `mariadb-operator-…`, `mariadb-operator-webhook-…` y `mariadb-operator-cert-controller-…` |
 
-**5.2 · Crear la base de datos** (tarda unos minutos: los miembros arrancan de uno en uno y el operador configura la replicación)
+**5.2 · Crear la base de datos** (unos 40 s el 2026-12-05: los 3 pods arrancan a la vez y después el operador configura la replicación)
 ```bash
 helm upgrade --install mariadb oci://ghcr.io/mariadb-operator/charts/mariadb-cluster --kube-context dev-k8s --namespace lab --create-namespace --version 26.10.2 -f k8s/mariadb/custom-values.yaml
 ```
@@ -486,9 +488,9 @@ kubectl -n lab get mariadb -w
 ```
 | Esperado | Por qué |
 |---|---|
-| `mariadb   True   Running   mariadb-0   ReplicasFirstPrimaryLast` | Columnas `READY`, `STATUS`, `PRIMARY`, `UPDATES`. El operador elige `mariadb-0` como primario al crearla |
+| `mariadb   True   Running   mariadb-0   ReplicasFirstPrimaryLast` | Columnas `READY`, `STATUS`, `PRIMARY`, `UPDATES`. El operador elige `mariadb-0` como primario al crearla. Mientras arranca es normal ver `Readiness probe failed … 5566 … connection refused` en los eventos: el *agent* todavía no escucha |
 
-> El `helm` no lleva `--wait`: el chart solo crea el recurso `MariaDB`, que Helm da por listo al instante. Quien sabe cuándo está lista la base de datos es el operador, y lo dice en `READY`.
+> El `helm` no lleva `--wait`: el chart solo crea los recursos `MariaDB` y `PhysicalBackup`, que Helm da por listos al instante. Quien sabe cuándo está lista la base de datos es el operador, y lo dice en `READY`.
 
 **5.3 · Comprobar**
 ```bash
@@ -498,8 +500,16 @@ kubectl -n lab get sts,pods,pvc,svc -o wide
 |---|---|
 | `statefulset.apps/mariadb 3/3` · pods `mariadb-0`, `mariadb-1`, `mariadb-2` `Running` con `2/2` contenedores | Nombres estables y ordenados (StatefulSet). Cada pod lleva MariaDB y un *agent* del operador |
 | PVC `storage-mariadb-0/1/2` `Bound`, `1Gi`, `gp3` | Un disco por réplica (`volumeClaimTemplates`) |
-| Services `mariadb-primary` y `mariadb-secondary` (y otros internos del operador) | `-primary` apunta solo al primario (escrituras); `-secondary`, a las réplicas (lecturas) |
-| Con 2 workers, uno aloja 2 réplicas | La anti-afinidad estricta del operador (`affinity.antiAffinityEnabled`) es opcional y no se activa: con ella, la tercera réplica se quedaría `Pending`. Si cae el worker con 2 réplicas, no queda ninguna réplica sana para el failover hasta que vuelvan |
+| Services `mariadb-primary` y `mariadb-secondary`, más `mariadb` y `mariadb-internal` (del operador) | `-primary` apunta solo al primario (escrituras); `-secondary`, a las réplicas (lecturas) |
+| Con 2 workers, uno aloja 2 de los 3 pods | La anti-afinidad estricta del operador (`affinity.antiAffinityEnabled`) es opcional y no se activa: con ella, el tercer pod se quedaría `Pending`. ⚠️ Sin probar: si cae el worker con 2 pods, en el otro queda 1. Si es el primario, sigue atendiendo; si es una réplica, el operador debería promoverla |
+
+Además, el operador crea por su cuenta (validado el 2026-12-05):
+
+| Objeto | Para qué |
+|---|---|
+| `User`, `Grant` y `Database` en `lab` (`kubectl -n lab get users,grants,databases`) | El usuario `lab`, sus permisos y la base de datos `lab`, como recursos de Kubernetes. Llevan un *finalizer* que solo quita el operador: por eso el teardown espera a que desaparezcan antes de desinstalarlo |
+| Secrets `mariadb-repl-password`, `mariadb-ca`, `mariadb-server-cert`… | Contraseña del usuario de replicación `repl` y certificados TLS entre réplicas (TLS activado de serie) |
+| ClusterRoleBinding `mariadb-lab-<id>:auth-delegator` | Permiso para que el *agent* compruebe quién le llama (crea `TokenReview`, según la descripción del CRD). Kubernetes no lo borra al borrar la base de datos: lo borra `scripts/k8s-teardown.sh` |
 
 Los 3 discos en AWS:
 ```bash
@@ -513,7 +523,7 @@ aws ec2 describe-volumes --profile dev --region eu-south-2 --filters Name=tag:Pr
 
 ## 6. Replicación, persistencia y failover
 
-> ⚠️ **Paso sin validar en un clúster vivo.** Los comandos SQL se ejecutan con el cliente `mariadb` dentro del contenedor `mariadb` de cada pod (nombre sacado del código del operador).
+> Paso validado el 2026-12-05 (dos veces). Los comandos SQL se ejecutan con el cliente `mariadb` dentro del contenedor `mariadb` de cada pod.
 
 **6.1 · Leer la contraseña de root** (queda solo en esta terminal)
 ```bash
@@ -559,13 +569,17 @@ kubectl -n lab delete pod mariadb-0 --wait=false
 ```bash
 kubectl -n lab get mariadb -w
 ```
-| Esperado (según la documentación del operador) | Por qué |
+| Esperado (validado el 2026-12-05) | Por qué |
 |---|---|
-| `STATUS` pasa por `Switching primary to 'mariadb-1'` (o `mariadb-2`) y vuelve a `Running` con otro `PRIMARY` | `autoFailover: true`: el operador promueve la réplica sana más al día y la otra se conecta a ella. El Service `mariadb-primary` pasa a apuntar al nuevo primario |
+| En menos de 1 s, `STATUS` pasa por `Switching primary to 'mariadb-1'` y `PRIMARY` cambia a `mariadb-1` | `autoFailover: true`: el operador promueve una réplica sana y la otra se conecta a ella. El Service `mariadb-primary` pasa a apuntar al nuevo primario |
+| A veces aparece después `Recovering replicas` | El antiguo primario volvió con el error 1236 y el operador lo está rehaciendo con una copia física (Jobs `mariadb-pb-recovery-…` y `mariadb-0-pb-init`). En las dos pruebas del 2026-12-05 pasó una vez (tardó ~1 min) y la otra no hizo falta |
+| Vuelve a `True   Running` con `PRIMARY mariadb-1` | Entre 30 s y ~1,5 min después |
 
 **6.7 · El pod vuelve con su mismo disco y su dato**
+
+Espera a que la base de datos entera esté lista (incluida la recuperación, si la hubo):
 ```bash
-kubectl -n lab wait pod/mariadb-0 --for=condition=Ready --timeout=300s
+kubectl -n lab wait mariadb/mariadb --for=condition=Ready --timeout=600s
 ```
 ```bash
 kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.volumeName}') -o jsonpath='{.spec.csi.volumeHandle}{"\n"}'
@@ -578,14 +592,28 @@ kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"
 ```
 | Esperado | Por qué |
 |---|---|
-| **El mismo `vol-…`** que en 6.5 y `hola persistencia` | El StatefulSet vuelve a crear `mariadb-0` y lo enlaza con **su** PVC `storage-mariadb-0`. El dato vive en el disco EBS, no en el pod |
-| `mariadb-0` vuelve como `Replica` | ⚠️ El operador no devuelve el primario solo. Para elegirlo a mano: `kubectl -n lab patch mariadb mariadb --type=merge -p '{"spec":{"replication":{"primary":{"podIndex":0}}}}'` (*switchover*, documentado por el operador) |
+| **El mismo `vol-…`** que en 6.5 y `hola persistencia` | El StatefulSet vuelve a crear `mariadb-0` y lo enlaza con **su** PVC `storage-mariadb-0`: el dato vive en el disco EBS, no en el pod. Si hubo recuperación, el disco es el mismo pero su contenido se rehízo desde la copia de otra réplica |
+| `{"mariadb-0":"Replica","mariadb-1":"Primary","mariadb-2":"Replica"}` | El operador no devuelve el primario solo |
+
+**6.8 · Devolver el primario a `mariadb-0` (*switchover*)**
+```bash
+kubectl -n lab patch mariadb mariadb --type=merge -p '{"spec":{"replication":{"primary":{"podIndex":0}}}}'
+```
+```bash
+kubectl -n lab wait mariadb/mariadb --for=condition=Ready --timeout=180s
+```
+```bash
+kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"}'
+```
+| Esperado (validado el 2026-12-05) | Por qué |
+|---|---|
+| `{"mariadb-0":"Primary",…}` en unos 30 s, sin reinicios | Cambio planificado: el operador sincroniza las réplicas antes de cambiar. Un `INSERT` por `-h mariadb-primary` cae ya en `mariadb-0` |
 
 ---
 
 ## 7. phpMyAdmin
 
-> ⚠️ **Paso sin validar en un clúster vivo.** HTTPRoutes comprobadas contra el esquema de Gateway API v1.6.3.
+> Pasos 7.1-7.4 validados el 2026-12-05 (incluido el login del usuario `lab` por `curl`). ⚠️ El paso 7.5 (navegador y `/etc/hosts`) no se ha probado.
 
 Archivos: `k8s/phpmyadmin/phpmyadmin.yaml` (Deployment + Service) y `k8s/phpmyadmin/httproute.yaml` (rutas). Imagen oficial `phpmyadmin:5.2.3`.
 
@@ -676,7 +704,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 
 | Fase | Qué hace |
 |---|---|
-| 1 · Kubernetes (si el clúster responde) | Borra las HTTPRoute y phpMyAdmin (`kubectl delete -f`). `helm uninstall` de `mariadb` **antes** que `mariadb-operator` y `mariadb-operator-crds` (sin operador, el borrado del recurso `MariaDB` se quedaría atascado). Borra el Gateway **antes** de `helm uninstall ngf`, para que el controlador retire su nginx y su Service. Borra el Deployment de prueba. **Borra los PVC** (ni Helm ni el operador los borran). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces `lab`, `nginx-gateway` y `mariadb-operator`. Avisa si hay algún Service `LoadBalancer`. Los CRD de Gateway API se quedan: no crean nada en AWS y desaparecen con el clúster |
+| 1 · Kubernetes (si el clúster responde) | Borra las HTTPRoute y phpMyAdmin (`kubectl delete -f`). `helm uninstall` de `mariadb`, espera a que el operador retire los `User`, `Grant` y `Database` (llevan un *finalizer* que solo quita él) y borra los ClusterRoleBinding `mariadb-lab-<id>:auth-delegator`; después, `mariadb-operator` y `mariadb-operator-crds`. Borra el Gateway **antes** de `helm uninstall ngf`, para que el controlador retire su nginx y su Service. Borra el Deployment de prueba. **Borra los PVC** (ni Helm ni el operador los borran). Espera a que el driver borre los discos (máx. 5 min). Desinstala el driver el último y borra los namespaces `lab`, `nginx-gateway` y `mariadb-operator`. Avisa si hay algún Service `LoadBalancer`. Los CRD de Gateway API y los de NGINX Gateway Fabric (`*.gateway.nginx.org`; Helm no borra los CRD de un chart) se quedan: no crean nada en AWS y desaparecen con el clúster |
 | 2 · AWS (siempre) | Busca discos y snapshots con `Project=dev-k8s` + `ManagedBy=aws-ebs-csi-driver`. Borra los discos `available` y los snapshots (pide confirmación o usa `--yes`). Los discos raíz de Terraform no llevan esas etiquetas |
 | Resultado | Código `0` si no queda nada; `1` si queda algo o no se pudo comprobar (fallo al consultar Kubernetes o AWS). Si una orden falla antes (o pulsas Ctrl+C), se corta con el código de esa orden y el aviso `❌ El script se cortó antes de terminar`. Con Ctrl+C también avisa y termina por la señal, así que `destroy.sh` se para. Si no puede consultar los PVs, **no** desinstala el driver |
 
@@ -684,7 +712,7 @@ Qué hace `scripts/k8s-teardown.sh` (pasos ③ y ⑤):
 |---|---|
 | `Destroy complete! Resources: 63 destroyed.` (validado el 2026-12-04; el CLB lo borra `terraform destroy`, sin script), resumen con todas las líneas en ✅ y código `0` (el código `0` significa que no queda nada en Terraform ni en AWS) | El resumen marca con ❌ el paso donde se paró y el mensaje dice qué hacer. Ver [Resolución de problemas](#9-resolución-de-problemas) |
 
-> ⚠️ **Estado de la validación**: `destroy.sh` se validó con un clúster vivo el 2026-12-04 (solo ingress-nginx) y la fase de Kubernetes de `k8s-teardown.sh` el 2026-12-05 con el stack anterior (MongoDB y sus 3 PVC). **Sin validar con el stack nuevo**: el orden Gateway → NGINX Gateway Fabric y MariaDB → operador → CRD, y el borrado de los PVC `storage-mariadb-N`. La parte de AWS (barrido y comprobación de instancias y balanceadores) no cambia.
+> **Estado de la validación**: `scripts/k8s-teardown.sh --yes` con el stack nuevo, **validado el 2026-12-05** sobre el clúster vivo: borró todo en 57 s (3 PVC y sus discos incluidos), terminó con código `0` y dejó solo los namespaces del sistema; repetido sin nada instalado, también `0`. ⚠️ `scripts/destroy.sh` completo (con `terraform destroy`) se validó el 2026-12-04 con el stack anterior; con este stack no se ha ejecutado. Su parte de AWS no cambia.
 
 **8.2 · Plan B: los pasos a mano** (si el script falla y necesitas avanzar paso a paso)
 ```bash
@@ -725,18 +753,18 @@ kubectl config use-context minikube
 | `curl` a `<IP_worker>:30080` sin respuesta (`000`) | Es lo esperado: el NodePort solo acepta tráfico del CLB | Entra por el CLB: `terraform output -raw clb_dns_name` (puerto 80) |
 | `curl` al CLB: `Could not resolve host` | El nombre DNS de un balanceador recién creado puede tardar unos minutos en existir | Espera y repite |
 | `curl` al CLB sin respuesta, o workers `OutOfService` en 4.5 | El Gateway no existe o su pod nginx no está listo, o los NodePort no coinciden con `clb.tf` | `kubectl -n nginx-gateway get pods,svc`: debe salir `80:30080/TCP,443:30443/TCP` |
-| `curl -k https://<CLB_DNS>/` corta la conexión (`000`) | El Gateway rechaza el TLS de nombres que no conoce | Llama por el nombre con `--resolve` (7.3) |
+| `curl` al CLB devuelve `000` justo después de crear el Gateway | Los workers aún están `OutOfService` en el CLB | Espera ~1 min y repite (4.5) |
 | `404` en phpMyAdmin | Falta el nombre (`--resolve` o `/etc/hosts`), la línea de `/etc/hosts` no apunta a una IP actual del CLB, o las HTTPRoute no están aceptadas | 7.2 / 7.3 / 7.5 |
 | HTTPRoute con `Accepted False` y `NotAllowedByListeners` | La ruta no está en el namespace `lab` (el Gateway solo acepta rutas de `lab`) | Aplica `k8s/phpmyadmin/httproute.yaml` sin cambiar su namespace |
 | `ImagePullBackOff` en MariaDB | Etiqueta de imagen mal escrita | `kubectl -n lab describe pod mariadb-0`; debe ser `docker.io/library/mariadb:12.3.4` |
 | `kubectl -n lab get mariadb` se queda en `READY False` | El operador sigue configurando la replicación, o hay un error | Espera unos minutos; `kubectl -n lab describe mariadb mariadb` y `kubectl -n mariadb-operator logs deploy/mariadb-operator` |
+| Tras un *failover*, una réplica `1/2` que se reinicia; en su log, `Got fatal error 1236` o `error code: 1950` | La réplica no puede seguir el binlog del nuevo primario | Es lo que arregla la recuperación automática (5, `replica.recovery`). Con 1236 empieza enseguida; con otros errores, a los 5 min (`errorDurationThreshold`). Mira `kubectl -n lab get mariadb -w` (`Recovering replicas`) y `kubectl -n lab get jobs` |
 | `helm upgrade … mariadb-cluster` con un error del *webhook* (`failed calling webhook`) | El operador todavía no estaba listo | Espera a que los 3 pods de 5.1 estén `Running` y repite 5.2 |
 | Pods de MariaDB en `Pending` por `Insufficient memory` | Workers de 2 GB | `worker_instance_type = "c7i-flex.large"` (paso 1) |
 | `Access denied for user` en phpMyAdmin | Contraseña mal copiada, o usuario `root` (no se usa en la web) | Usuario `lab` y la contraseña de 7.4 |
 | phpMyAdmin: `mysqli::real_connect(): (HY000/2002)` | MariaDB no está lista o el Service `mariadb-primary` no tiene primario | `kubectl -n lab get mariadb` debe estar `True`; `kubectl -n lab get endpoints mariadb-primary` |
-| Sin primario tras caer un worker | Ese worker tenía 2 de las 3 réplicas: no queda ninguna réplica sana a la que promover | Espera a que vuelvan los pods: `kubectl -n lab get pods -w` |
 | El barrido dice que un disco está `in-use` | El clúster sigue vivo con ese PVC | Ejecuta `scripts/destroy.sh` (o `scripts/k8s-teardown.sh` sin `--sweep-only`) |
-| `k8s-teardown.sh` se queda en `helm uninstall mariadb` | El operador no está corriendo y nadie quita el *finalizer* del recurso `MariaDB` | Comprueba `kubectl -n mariadb-operator get pods`. Si el operador no puede volver: `kubectl -n lab patch mariadb mariadb --type=merge -p '{"metadata":{"finalizers":[]}}'` y repite |
+| `k8s-teardown.sh` se corta con `timed out waiting for the condition` tras `helm uninstall mariadb` | El operador no está corriendo y nadie quita el *finalizer* de los `User`, `Grant` o `Database` | Comprueba `kubectl -n mariadb-operator get pods`. Si el operador no puede volver: `kubectl -n lab get users,grants,databases` y, para cada uno, `kubectl -n lab patch <tipo>/<nombre> --type=merge -p '{"metadata":{"finalizers":[]}}'`. Repite el script |
 | `destroy.sh` se para en ① con `No coinciden custom-values.yaml … y terraform.tfvars` | `env_prefix` o `aws_region` distintos en los dos ficheros | Corrige el que esté mal (paso 1) y repite |
 | `destroy.sh` se para en ① con `No se pudieron leer env_prefix / aws_region` | Falta `terraform init` o `terraform.tfvars` | `terraform init` y repite |
 | `destroy.sh` se para en ② con `El contexto 'dev-k8s' apunta a …` | kubeconfig de un despliegue anterior | `source scripts/setup-kubeconfig.sh` y repite. No se ha destruido nada |
@@ -755,7 +783,7 @@ kubectl config use-context minikube
 | `k8s/nginx-gateway-fabric/custom-values.yaml` | NGINX Gateway Fabric 2.8.1: NodePort 30080/30443 → listeners 80/443 |
 | `k8s/nginx-gateway-fabric/gateway.yaml` | Gateway `lab-gateway`: listeners HTTP 80 y HTTPS 443 (Secret `lab-gateway-tls`), solo rutas del namespace `lab` |
 | `k8s/mariadb-operator/custom-values.yaml` | mariadb-operator 26.10.2: operador, webhook y cert-controller (CRD en su propio chart) |
-| `k8s/mariadb/custom-values.yaml` | MariaDB 12.3.4 (chart `mariadb-cluster` 26.10.2): 3 réplicas, replicación con failover automático, gp3 1 GiB, usuario `lab` |
+| `k8s/mariadb/custom-values.yaml` | MariaDB 12.3.4 (chart `mariadb-cluster` 26.10.2): 3 réplicas, replicación con failover automático y recuperación de réplicas (copia física en un PVC gp3 de 2 GiB), gp3 1 GiB, usuario `lab` |
 | `k8s/phpmyadmin/phpmyadmin.yaml` | phpMyAdmin 5.2.3: Deployment + Service hacia `mariadb-primary` |
 | `k8s/phpmyadmin/httproute.yaml` | HTTPRoute de phpMyAdmin (HTTPS) y redirección de HTTP a HTTPS |
 | `scripts/destroy.sh` | Destrucción completa con controles entre pasos (paso 8) |
