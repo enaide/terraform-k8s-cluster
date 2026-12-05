@@ -9,9 +9,10 @@
 #     --kube-context dev-k8s --namespace lab --create-namespace \
 #     --version 26.10.2 -f k8s/mariadb/custom-values.yaml
 #
-# Este chart solo crea UN recurso: el "MariaDB" (k8s.mariadb.com/v1alpha1).
+# Este chart solo crea DOS recursos: el "MariaDB" (k8s.mariadb.com/v1alpha1)
+# y la plantilla de copia "PhysicalBackup" (physicalBackups, al final).
 # Todo lo demás (StatefulSet, Services, Secrets, replicación) lo crea el
-# operador a partir de él. Ver: kubectl -n lab get mariadb
+# operador a partir de ellos. Ver: kubectl -n lab get mariadb
 #
 # Imagen: oficial de Docker Hub (docker.io/library/mariadb), con parches. El
 # operador solo funciona con imágenes oficiales de MariaDB.
@@ -48,6 +49,18 @@ mariadb:
     primary:
       # Si cae el primario, el operador promueve la réplica más al día.
       autoFailover: true
+    # Recuperación de réplicas. Tras un failover, el antiguo primario vuelve
+    # como réplica y puede fallar con el error 1236 ("...not in the master's
+    # binlog"): visto en el clúster el 2026-12-05. La solución que documenta
+    # el operador ("Replica recovery") es borrar los datos de esa réplica y
+    # rehacerla con una copia física de otra réplica sana. La copia la define
+    # la plantilla "mariadb-replica-bootstrap" (physicalBackups, más abajo).
+    replica:
+      bootstrapFrom:
+        physicalBackupTemplateRef:
+          name: mariadb-replica-bootstrap
+      recovery:
+        enabled: true
 
   # Contraseña de root: la genera el operador si el Secret no existe.
   rootPasswordSecretKeyRef:
@@ -78,3 +91,25 @@ mariadb:
     limits:
       cpu: 500m
       memory: 512Mi
+
+# Plantilla de copia física para la recuperación de réplicas (ver arriba).
+# No hace copias programadas (suspend: true): el operador la usa solo cuando
+# tiene que rehacer una réplica. La copia va a un PVC gp3 temporal en el
+# namespace lab ("mariadb-pb-recovery"): el operador lo borró al terminar en
+# las pruebas del 2026-12-05; si quedara, lo borra scripts/k8s-teardown.sh
+# con el resto de PVC de "lab".
+# El nombre final es "<fullnameOverride>-<name>" = "mariadb-replica-bootstrap".
+physicalBackups:
+  - name: replica-bootstrap
+    waitForIt: false
+    schedule:
+      suspend: true
+    target: PreferReplica
+    storage:
+      persistentVolumeClaim:
+        storageClassName: gp3
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
