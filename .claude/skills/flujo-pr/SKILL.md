@@ -1,6 +1,6 @@
 ---
 name: flujo-pr
-description: Flujo completo de un cambio en este repositorio, desde la rama hasta el merge del PR, con paradas obligatorias para que el usuario apruebe. Solo lo lanza el usuario con /flujo-pr.
+description: Flujo completo de un cambio en este repositorio, desde la rama hasta el merge del PR y la etiqueta de versión, con paradas obligatorias para que el usuario apruebe. Solo lo lanza el usuario con /flujo-pr.
 argument-hint: "<qué hay que cambiar>"
 disable-model-invocation: true
 ---
@@ -110,6 +110,30 @@ rm -f .git/PR_BODY.md
 
 El rebase cambia el identificador de los commits, así que `git branch -d` se niega. Usa `-D` **solo** si el `git diff` anterior sale vacío.
 
-Para terminar:
+## 10. Etiqueta de versión
+
+No toda fusión lleva etiqueta: la decide el usuario. Propón un número según la tabla *Etiquetas de versión* de `CLAUDE.md` (formato SemVer `vMAYOR.MENOR.PARCHE`):
+
+- **Número propuesto:** `vMAYOR.MENOR.PARCHE`, partiendo de la última etiqueta (`git tag --sort=-creatordate | head -1`).
+- **Por qué sube esa parte:** una frase.
+- **Mensaje de la etiqueta:** qué cambia, en una línea.
+
+🛑 **PARADA 5:** "¿Pongo la etiqueta `vMAYOR.MENOR.PARCHE` en `main` y la subo, o esperamos a juntar más PR?"
+
+Si la aprueba:
+
+```bash
+git switch main && git pull --ff-only --prune
+# Formato SemVer: vMAYOR.MENOR.PARCHE (ej. v2.1.0). Sin sufijo: la descripción va en -m.
+git tag -a vMAYOR.MENOR.PARCHE -m "<qué cambia en esta versión>"
+git tag -n1                                     # comprobar nombre y mensaje
+git push origin vMAYOR.MENOR.PARCHE
+git ls-remote --tags origin                     # la línea ^{} debe apuntar al último commit de main
+```
+
+Va directa a `main`, nunca en un PR: una etiqueta no cambia archivos, solo marca un commit.
+
+## 11. Cerrar
+
 - Resume qué quedó hecho y qué quedó pendiente: lo anotado en el paso 3 y las casillas `[ ]` del PR.
 - Si aprendiste algo útil para futuras sesiones (una decisión del usuario o una trampa del proyecto), guárdalo en memoria.
