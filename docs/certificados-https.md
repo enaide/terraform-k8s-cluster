@@ -5,7 +5,7 @@
 | Para qué | Que Chrome y Firefox abran `https://phpmyadmin.lab.local` **sin aviso de seguridad**, sin tener un dominio propio |
 | Opción en uso | **A · CA local propia** (este documento, secciones 1-4). Sustituye al certificado autofirmado del paso 4.3 de la guía |
 | Opción futura | **B · cert-manager** (sección 5): diseño, **no implementado** |
-| Validado | Opción A probada **en local el 2026-12-06** (sección 4). ⚠️ Sin probar todavía en un clúster vivo (pasos 4.3, 7.3 y 7.5 de la [guía](lab-k8s-mariadb-gateway.md)) |
+| Validado | Opción A probada **en local el 2026-12-06** (sección 4), también con la CA instalada de verdad y Chrome real (3.1-3.3). ⚠️ Sin probar todavía en un clúster vivo (pasos 4.3, 7.3 y 7.5 de la [guía](lab-k8s-mariadb-gateway.md)) |
 | Requisito | `openssl` (ya lo usa la guía) y `certutil` del paquete `nss-tools` |
 
 Este documento es la **fuente única** de cómo se crea, se instala, se renueva y se quita la CA local. El certificado de cada sesión se firma en el [paso 4.3 de la guía](lab-k8s-mariadb-gateway.md#4-gateway-api-con-nginx-gateway-fabric).
@@ -160,13 +160,16 @@ curl -s -o /dev/null -w "%{http_code}\n" --cacert "$LAB_CA/rootCA.pem" \
   --resolve prueba.lab.local:8443:127.0.0.1 https://prueba.lab.local:8443/
 ```
 ```bash
-google-chrome --user-data-dir="$(mktemp -d)" \
+CHROME_DIR=$(mktemp -d)
+```
+```bash
+google-chrome --user-data-dir="$CHROME_DIR" \
   --host-resolver-rules="MAP prueba.lab.local 127.0.0.1" \
   https://prueba.lab.local:8443/
 ```
-Cierra esa ventana de Chrome y limpia:
+Cierra esa ventana de Chrome y limpia (el perfil temporal de Chrome ocupa unos 50 MB):
 ```bash
-kill %1; rm -rf "$TLS_DIR"
+kill %1; rm -rf "$TLS_DIR" "$CHROME_DIR"
 ```
 | Esperado | Por qué |
 |---|---|
@@ -208,7 +211,7 @@ rm -rf "$HOME/.local/share/lab-k8s-ca"
 
 ## 4. Qué se ha validado y qué no
 
-Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161), con `HOME` y perfiles temporales: tus almacenes reales de certificados no se tocaron.
+Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). Las de la primera tabla se hicieron con `HOME` y perfiles temporales; las de la segunda, siguiendo 3.1-3.3 en el equipo real.
 
 | Prueba | Resultado |
 |---|---|
@@ -223,6 +226,16 @@ Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161), co
 | ⚠️ Firefox ante el certificado de `www.google.com` | Sin comprobar en el navegador: en modo *headless* se queda en la página de error y no hace la captura. Las herramientas de NSS lo rechazan con un mensaje genérico, no el de restricción de nombres. Aun así, el rechazo se debe al nombre: un certificado de `*.lab.local` con las mismas extensiones (e incluso uno con `CA:TRUE`) pasa la misma comprobación |
 | ⚠️ Gateway (NGINX) en un clúster vivo con el certificado nuevo | Sin probar. Mismo tipo de clave (RSA 2048) y mismo Secret que el autofirmado validado el 2026-12-05 |
 | ⚠️ Chrome y Firefox reales contra el CLB (paso 7.5) | Sin probar |
+
+**En el equipo real (2026-12-06), siguiendo 3.1-3.3:**
+
+| Prueba | Resultado |
+|---|---|
+| CA creada (3.1) | ✅ Carpeta `drwx------`, clave `-rw-------`, `Permitted: DNS:lab.local`, `CA:TRUE, pathlen:0`, caduca el 2027-12-06 |
+| CA instalada (3.2) | ✅ Chrome (`~/.pki/nssdb`) con `C,,` y la misma huella SHA-256 que `rootCA.pem`. Firefox: perfil `default-release` con `C,,` (el perfil sin `cert9.db` no se toca) |
+| `curl --cacert` contra el servidor local (3.3) | ✅ `200` |
+| Chrome real contra `https://prueba.lab.local:8443/` (3.3) | ✅ Abre sin aviso |
+| ⚠️ Firefox real | Sin probar: se hará en el paso 7.5 con el clúster |
 
 ---
 

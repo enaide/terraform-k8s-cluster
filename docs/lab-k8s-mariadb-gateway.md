@@ -418,7 +418,7 @@ rm -rf "$TLS_DIR"
 | `basicConstraints`, `keyUsage`, `extendedKeyUsage` | "Soy un certificado de servidor web, no una CA". Sin ellas, `openssl` lo marcaría como CA (`CA:TRUE`, comprobado el 2026-12-06): mínimo privilegio, cada certificado solo puede hacer su trabajo |
 | `-days 7` | Vida corta: si la clave del Secret se filtra, caduca pronto. Si el clúster vive más de 7 días, repite este paso: borra antes el Secret con `kubectl -n nginx-gateway delete secret lab-gateway-tls`. ⚠️ Sin comprobar que el Gateway recoge el nuevo sin reiniciarse |
 
-> Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06.
+> Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Antes de repetir, borra la carpeta temporal, que puede haberse quedado con una clave: `rm -rf "$TLS_DIR"`. Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06.
 
 **4.4 · Crear el Gateway**
 ```bash
