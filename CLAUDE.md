@@ -78,13 +78,15 @@ git ls-remote --tags origin        # la línea ^{} debe apuntar al último commi
 
 ## Coherencia: qué revisar cuando cambias algo
 
-El README y la guía repiten datos en varios sitios. Si cambias uno, busca y actualiza el resto (`grep -rn`):
+**Cada dato tiene una sola fuente; el resto de documentos enlaza a ella.** No copies versiones, fechas de validación ni explicaciones largas en otra sección: pon un enlace. Si cambias un dato, busca dónde aparece (`grep -rn`) y actualiza las pocas copias que quedan a propósito:
 
-- **Número de recursos de Terraform:** el README y la guía (pasos 1.2 y 8) dicen `63` (`Plan: 63 to add`, `63 destroyed`). El paso 1.2 lleva además el desglose (53 de base + …). Si añades o quitas recursos, actualiza el número y el desglose.
+- **Número de recursos de Terraform:** el README (*Inicio rápido*, `Plan: 63 to add`) y la guía (pasos 1.1, 1.2 y 8: `63 to add`, `63 added`, `63 destroyed`). El paso 1.1 lleva además el desglose (53 de base + …). Si añades o quitas recursos, actualiza el número y el desglose.
 - **`env_prefix` y `aws_region`:** también aparecen como valores fijos en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`). `destroy.sh` se para si no coinciden con `terraform.tfvars`.
-- **Versiones:** tablas *Componentes*, *Requisitos* y *Versiones y compatibilidad* del README, más la cabecera del `custom-values.yaml` correspondiente.
+- **Versiones:** fuente única, la tabla *Versiones y compatibilidad* del README. Copias necesarias: las insignias de la cabecera del README, la cabecera del archivo de `k8s/` correspondiente y los comandos de la guía que llevan la versión (`--version`, URL de los CRD, nombre de imagen).
 - **Estructura del repositorio:** el árbol del README, si añades o mueves archivos.
-- **Estado de validación:** el bloque de notas bajo *Versiones y compatibilidad* y el aviso inicial de la guía del laboratorio.
+- **Estado de validación:** fuente única, la columna *Estado* y la nota *Stack actual* de *Versiones y compatibilidad* del README, más la fila *Validado* de la cabecera de la guía. En los pasos de la guía solo se marca `(validado)` en la salida esperada concreta.
+- **Por qué Classic y no NLB/ALB:** fuente única, la cabecera de `clb.tf` (resumen en la guía, paso 0).
+- **Cómo se destruye todo:** fuente única, la guía (paso 8). El README solo enlaza.
 - **Scripts de destrucción:** si un cambio crea algo fuera de Terraform (releases, PVC, discos, Gateway, HTTPRoute), `scripts/k8s-teardown.sh` debe saber borrarlo.
 
 ## Validación antes de cada PR
