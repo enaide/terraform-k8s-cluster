@@ -19,45 +19,11 @@
 # app es el Gateway (sus HTTPRoute). Por eso basta un balanceador para todas las aplicaciones.
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Los puertos (80→30080, 443→30443) están en locals.tf → local.clb_ports.
-
-# ── Security group del CLB ────────────────────────────────────────────────────
-# En modo TCP el CLB abre él mismo la conexión hacia el worker: el worker ve
-# llegar el tráfico desde el CLB, no desde el navegador. Por eso los workers
-# pueden aceptar "solo lo que venga de este SG" (regla worker_nodeport).
-resource "aws_security_group" "k8s-sg-clb" {
-  name        = "${var.env_prefix}-sg-clb"
-  description = "Security Group del Classic Load Balancer publico (entrada 80/443)"
-  vpc_id      = aws_vpc.k8s-vpc.id
-
-  tags = { Name = "${var.env_prefix}-sg-clb" }
-}
-
-# Entrada: internet → CLB por 80 y 443.
-resource "aws_vpc_security_group_ingress_rule" "clb_public" {
-  for_each = local.clb_ports
-
-  security_group_id = aws_security_group.k8s-sg-clb.id
-  description       = "${upper(each.key)} desde Internet"
-  from_port         = each.value.listener
-  to_port           = each.value.listener
-  ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
-  tags              = { Name = "${var.env_prefix}-clb-${each.key}" }
-}
-
-# Salida: CLB → NodePort de los workers. La usan también los health checks.
-resource "aws_vpc_security_group_egress_rule" "clb_to_workers" {
-  for_each = local.clb_ports
-
-  security_group_id            = aws_security_group.k8s-sg-clb.id
-  description                  = "CLB hacia el Gateway ${upper(each.key)} (NodePort ${each.value.node_port})"
-  from_port                    = each.value.node_port
-  to_port                      = each.value.node_port
-  ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.k8s-sg-worker.id
-  tags                         = { Name = "${var.env_prefix}-clb-to-workers-${each.key}" }
-}
+# Dónde está el resto:
+#   - Puertos (80→30080, 443→30443): locals.tf → local.clb_ports.
+#   - Su Security Group (k8s-sg-clb): security_group.tf.
+#   - Sus reglas (clb_public, clb_to_workers) y la de los workers
+#     (worker_nodeport): security_group_rules.tf.
 
 # ── El balanceador ────────────────────────────────────────────────────────────
 # Un solo recurso: listeners, workers y health check van dentro.

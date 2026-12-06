@@ -34,7 +34,7 @@ locals {
   # aws_instance.worker sin tener que tocar este valor.
   expected_nodes = 1 + length(aws_instance.worker)
 
-  # ── Puertos del Classic Load Balancer (consumido en clb.tf) ─────────────────
+  # ── Puertos del Classic Load Balancer (clb.tf y security_group_rules.tf) ────
   # Puerto del CLB hacia fuera → NodePort del Gateway en los workers.
   # ⚠️ Los NodePort deben coincidir con k8s/nginx-gateway-fabric/custom-values.yaml
   #    (nginx.service.nodePorts) y los puertos con los listeners de
