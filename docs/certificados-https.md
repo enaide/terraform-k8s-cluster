@@ -5,7 +5,7 @@
 | Para qué | Que Chrome y Firefox abran `https://phpmyadmin.lab.local` **sin aviso de seguridad**, sin tener un dominio propio |
 | Opción en uso | **A · CA local propia** (este documento, secciones 1-4). Sustituye al certificado autofirmado del paso 4.3 de la guía |
 | Opción futura | **B · cert-manager** (sección 5): diseño, **no implementado** |
-| Validado | Opción A probada **en local el 2026-12-06** (sección 4), también con la CA instalada de verdad y Chrome real (3.1-3.3). En un clúster vivo, pasos 4.3 y 7.3 de la [guía](lab-k8s-mariadb-gateway.md) validados el 2026-12-06. ⚠️ Sin probar: el paso 7.5 (Chrome y Firefox reales contra el CLB) |
+| Validado | Opción A probada **en local el 2026-12-06** (sección 4), también con la CA instalada de verdad y Chrome real (3.1-3.3). En un clúster vivo, pasos 4.3, 7.3 y 7.5 de la [guía](lab-k8s-mariadb-gateway.md) validados el 2026-12-06 (Chrome y Firefox reales sin aviso) |
 | Requisito | `openssl` (ya lo usa la guía) y `certutil` del paquete `nss-tools` |
 
 Este documento es la **fuente única** de cómo se crea, se instala, se renueva y se quita la CA local. El certificado de cada sesión se firma en el [paso 4.3 de la guía](lab-k8s-mariadb-gateway.md#4-gateway-api-con-nginx-gateway-fabric).
@@ -225,7 +225,7 @@ Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). La
 | Instalar y desinstalar con los comandos de 3.2 y 3.5 | ✅ En un `HOME` temporal, con perfil de Firefox en `~/.config/mozilla/firefox`, ejecutados con `zsh` |
 | ⚠️ Firefox ante el certificado de `www.google.com` | Sin comprobar en el navegador: en modo *headless* se queda en la página de error y no hace la captura. Las herramientas de NSS lo rechazan con un mensaje genérico, no el de restricción de nombres. Aun así, el rechazo se debe al nombre: un certificado de `*.lab.local` con las mismas extensiones (e incluso uno con `CA:TRUE`) pasa la misma comprobación |
 | Gateway (NGINX) en un clúster vivo con el certificado nuevo (pasos 4.3 y 7.3) | ✅ Validado el 2026-12-06 contra el CLB: `http://` → `301 https://phpmyadmin.lab.local/` y `curl --cacert ~/.local/share/lab-k8s-ca/rootCA.pem` por HTTPS → `200` |
-| ⚠️ Chrome y Firefox reales contra el CLB (paso 7.5) | Sin probar |
+| Chrome y Firefox reales contra el CLB (paso 7.5) | ✅ Validado el 2026-12-06: los dos cargan `https://phpmyadmin.lab.local` sin aviso y con el candado |
 
 **En el equipo real (2026-12-06), siguiendo 3.1-3.3:**
 
@@ -235,7 +235,7 @@ Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). La
 | CA instalada (3.2) | ✅ Chrome (`~/.pki/nssdb`) con `C,,` y la misma huella SHA-256 que `rootCA.pem`. Firefox: perfil `default-release` con `C,,` (el perfil sin `cert9.db` no se toca) |
 | `curl --cacert` contra el servidor local (3.3) | ✅ `200` |
 | Chrome real contra `https://prueba.lab.local:8443/` (3.3) | ✅ Abre sin aviso |
-| ⚠️ Firefox real | Sin probar: se hará en el paso 7.5 con el clúster |
+| Firefox real | ✅ Sin aviso y con el candado contra el clúster (paso 7.5, 2026-12-06) |
 
 ---
 
