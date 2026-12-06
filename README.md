@@ -192,6 +192,7 @@ terraform-bootcamp/
 ├── wait.tf                     # null_resource que valida el clúster
 ├── docs/
 │   ├── lab-k8s-mariadb-gateway.md      # guía del laboratorio MariaDB / Gateway API / Helm
+│   ├── explicacion-security-groups.md  # qué hace cada regla de los Security Groups, con analogías
 │   ├── arquitectura-infraestructura.drawio # diagramas de arquitectura (draw.io)
 │   ├── guia-estilos-diagramas.md       # reglas de estilo para los diagramas
 │   ├── paleta-estilos.drawio           # paleta de formas y colores de los diagramas
