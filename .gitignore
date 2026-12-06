@@ -15,3 +15,6 @@ tfplan
 
 # Ajustes personales de Claude Code (no se comparten)
 .claude/settings.local.json
+
+# Ajustes personales del editor VS Code (no se comparten)
+.vscode/
