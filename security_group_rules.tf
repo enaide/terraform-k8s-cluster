@@ -142,6 +142,38 @@ resource "aws_vpc_security_group_ingress_rule" "worker_kube_proxy" {
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
+# CLASSIC LOAD BALANCER - ENTRADA Y SALIDA (el balanceador está en clb.tf)
+# Puertos en locals.tf → local.clb_ports (80→30080, 443→30443).
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Entrada: internet → CLB por 80 y 443.
+resource "aws_vpc_security_group_ingress_rule" "clb_public" {
+  for_each = local.clb_ports
+
+  security_group_id = aws_security_group.k8s-sg-clb.id
+  description       = "${upper(each.key)} desde Internet"
+  from_port         = each.value.listener
+  to_port           = each.value.listener
+  ip_protocol       = "tcp"
+  cidr_ipv4         = "0.0.0.0/0"
+  tags              = { Name = "${var.env_prefix}-clb-${each.key}" }
+}
+
+# Salida: CLB → NodePort de los workers. La usan también los health checks.
+# Es la pareja de worker_nodeport (entrada en los workers solo desde el CLB).
+resource "aws_vpc_security_group_egress_rule" "clb_to_workers" {
+  for_each = local.clb_ports
+
+  security_group_id            = aws_security_group.k8s-sg-clb.id
+  description                  = "CLB hacia el Gateway ${upper(each.key)} (NodePort ${each.value.node_port})"
+  from_port                    = each.value.node_port
+  to_port                      = each.value.node_port
+  ip_protocol                  = "tcp"
+  referenced_security_group_id = aws_security_group.k8s-sg-worker.id
+  tags                         = { Name = "${var.env_prefix}-clb-to-workers-${each.key}" }
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
 # CALICO CNI - COMUNICACIÓN INTER-NODO (Control Plane ↔ Workers)
 # ══════════════════════════════════════════════════════════════════════════════
 
