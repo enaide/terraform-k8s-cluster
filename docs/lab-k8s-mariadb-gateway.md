@@ -4,7 +4,7 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API (canal Standard) con NGINX Gateway Fabric · MariaDB LTS con mariadb-operator · phpMyAdmin · AWS EBS CSI driver. Versiones: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) y la cabecera de cada archivo de `k8s/` |
-| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo). Caída real de un worker Spot y su recuperación: el 2026-12-06 ([recuperacion-caida-worker.md](recuperacion-caida-worker.md)) |
+| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo). Conexión desde VS Code por `port-forward` (7.6) y caída real de un worker Spot con su recuperación: el 2026-12-06 ([recuperacion-caida-worker.md](recuperacion-caida-worker.md)) |
 | ⚠️ Sin probar | El reparto automático de MariaDB entre workers (`topologySpreadConstraints`, añadido el 2026-12-06 y aún sin aplicar en un clúster). El certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5): probado solo en local el 2026-12-06 ([certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido), pasos 1-3 (repositorio, credenciales y `terraform.tfvars`), y `terraform init`. El clúster se crea en el paso 1 de esta guía. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
 
@@ -735,6 +735,29 @@ El navegador no deja elegir la IP: apunta el nombre a una IP del CLB en tu `/etc
 echo "<IP_CLB> phpmyadmin.lab.local" | sudo tee -a /etc/hosts
 ```
 Abre `https://phpmyadmin.lab.local` en Chrome o Firefox: debe cargar **sin aviso** y con el candado (⚠️ sin probar en un clúster vivo; probado en local el 2026-12-06). Entra con `lab` / la contraseña de 7.4. Verás la base de datos `lab` con la tabla `pruebas` del paso 6.
+
+**7.6 · Conectar desde VS Code (puerto 3306)**
+
+MariaDB no sale por el CLB: el puerto 3306 no está abierto a Internet. Para usar un cliente SQL en tu PC, por ejemplo una extensión de MySQL de VS Code, `kubectl port-forward` crea un túnel de tu puerto local 3306 al primario a través de la API de Kubernetes. Deja esta terminal abierta mientras uses la conexión y ciérrala con `Ctrl+C`:
+```bash
+kubectl --context dev-k8s -n lab port-forward svc/mariadb-primary 3306:3306
+```
+Configura la conexión en la extensión:
+
+| Campo | Valor |
+|---|---|
+| Host | `127.0.0.1` |
+| Puerto | `3306` |
+| Usuario | `lab` |
+| Contraseña | la de 7.4 |
+| Base de datos | `lab` |
+| SSL | desactivado (el túnel ya va cifrado hasta el clúster) |
+
+| Esperado | Si no |
+|---|---|
+| `Forwarding from 127.0.0.1:3306 -> 3306` y la extensión muestra la base de datos `lab` (validado el 2026-12-06) | `address already in use`: tienes otro MySQL/MariaDB local en el 3306. Usa otro puerto local (`3307:3306`) y ponlo en la extensión. `dial tcp <IP>:10250: … no route to host`: el nodo del pod no responde, ver la sección 9 |
+
+> Tras un failover el túnel sigue conectado al pod antiguo: vuelve a lanzar el `port-forward` para llegar al nuevo primario.
 
 ---
 
