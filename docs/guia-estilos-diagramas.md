@@ -21,7 +21,7 @@ Que todos los diagramas del proyecto se vean iguales: mismos iconos, colores, ta
 | `verticalLabelPosition=bottom;verticalAlign=top;` | Texto debajo | La etiqueta va bajo el icono (excepción en la sección 6) |
 | `labelPerimeter=1` | Texto fuera del icono | La etiqueta no se superpone al dibujo |
 | `html=1;dashed=0` | — | Texto HTML (permite `<br>` y `<b>`), línea continua |
-| Tamaño | 48×48 (AWS) y 50×48 (Kubernetes) | Todos los iconos a la misma escala |
+| Tamaño | 48×48 (AWS) y 50×48 (Kubernetes) | Todos los iconos a la misma escala. Excepción: el icono que marca un Security Group va a 24×24 (sección 4) |
 | Lienzo | Cuadrícula de 10 px | Alinear siempre a la cuadrícula |
 | Texto | 12 px, color `#232F3E` | Las etiquetas de flecha van a 11 px |
 
@@ -45,7 +45,7 @@ El naranja de Compute viene de la paleta. El resto son los colores oficiales de 
 | Storage | `#7AA116` | `mxgraph.aws4.bucket` (S3), `mxgraph.aws4.volume` (EBS) |
 | Networking | `#8C4FFF` | `mxgraph.aws4.internet_gateway`, `mxgraph.aws4.classic_load_balancer` (Classic LB; comprobado en un render el 2026-12-04). El balanceador va dentro de la caja roja de su propio SG, con el texto a la derecha (sección 6) |
 | Management & Governance | `#E7157B` | `mxgraph.aws4.parameter_store` (SSM) |
-| Security, Identity | `#DD344C` | `mxgraph.aws4.role` (IAM) |
+| Security, Identity | `#DD344C` | `mxgraph.aws4.role` (IAM). `resourceIcon;resIcon=mxgraph.aws4.security_identity_and_compliance` es el icono de la **categoría**, no un servicio: solo como marca de Security Group (sección 4) |
 | General (usuario, equipo local) | `#232F3E` | `mxgraph.aws4.client` |
 
 ## 3. Iconos de Kubernetes (`mxgraph.kubernetes.icon2`)
@@ -118,7 +118,7 @@ Estilo estándar de AWS en draw.io: borde fino, título arriba a la izquierda co
 | Región | `mxgraph.aws4.group_region` + `dashed=1` | `#00A4A6` | ninguno | `#147EBA` |
 | VPC | `mxgraph.aws4.group_vpc2` | `#8C4FFF` | ninguno | `#8C4FFF` |
 | Subred pública | `mxgraph.aws4.group_security_group` + `grStroke=0` | `#7AA116` | `#F2F6E8` | `#248814` |
-| Security Group | **ninguno** (caja simple, ver abajo) | `#DD3522`, continua | `#FCEDEC` (rojo suave) | `#DD3522` |
+| Security Group | **ninguno** (caja simple con icono de categoría, ver abajo) | `#DD3522`, continua | `#FCEDEC` (rojo suave) | `#DD3522` |
 
 **Cabecera de la subred en columna:** una línea por dato (nombre, CIDR, zona, `ruta 0.0.0.0/0 → IGW`, `NACL: permite todo`), para que sea **estrecha** y deje paso a las flechas que bajan hacia los nodos. La ruta y la NACL son reglas de la subred: van en su cabecera, no como etiqueta de flecha.
 
@@ -130,13 +130,23 @@ Base común (cambia `grIcon`, `strokeColor`, `fillColor` y `fontColor` según la
 outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;container=0;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#8C4FFF;dashed=0;sketch=0;
 ```
 
-### Security Group: caja roja, nunca icono
+### Security Group: caja roja con el icono de la categoría
 
 En el estilo AWS **no existe icono de Security Group** (comprobado en `Sidebar-AWS4.js` de draw.io): es un **filtro que envuelve** las instancias, como la valla de una parcela. Se dibuja como una caja roja alrededor de las instancias a las que se aplica. Si varias comparten SG (por ejemplo, los workers), van **todas dentro de la misma caja**.
 
 ```text
-fillColor=#FCEDEC;strokeColor=#DD3522;dashed=0;fontStyle=0;fontColor=#DD3522;fontSize=12;html=1;whiteSpace=nowrap;align=left;spacingLeft=10;container=0;verticalAlign=top;spacingTop=2;
+fillColor=#FCEDEC;strokeColor=#DD3522;dashed=0;fontStyle=0;fontColor=#DD3522;fontSize=12;html=1;whiteSpace=nowrap;align=left;spacingLeft=30;container=0;verticalAlign=top;spacingTop=2;
 ```
+
+**Icono de marca** (excepción aprobada por el usuario el 2026-12-06): la caja lleva el icono de la categoría *Security, Identity & Compliance* de la paleta, como los grupos de AWS llevan el suyo. Lo que representa el SG sigue siendo la caja; el icono solo la marca, y la leyenda de la página «Reglas internas (SG)» lo explica.
+
+```text
+sketch=0;outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.security_identity_and_compliance;labelPerimeter=1;
+```
+
+- **24×24, pegado a la esquina de la cabecera:** arriba a la izquierda `(x, y)` del SG; si la cabecera va abajo, abajo a la izquierda `(x, y + alto − 24)`. Sin etiqueta. La caja lleva `spacingLeft=30` para que el texto empiece después del icono.
+- **En el XML, justo después de la caja**, para quedar encima de ella.
+- **Solo este icono rojo está en la paleta.** Los de servicios de seguridad (AWS Shield, GuardDuty, Network Firewall y Firewall Manager) se quitaron el 2026-12-06: el proyecto no usa esos servicios. Si un diagrama futuro los necesita (por ejemplo, producción), se añaden a la paleta y se documentan aquí.
 
 - **Texto** (2 líneas): `SG · <nombre real>` (el `name` de Terraform; el rojo ya dice qué es) / en gris, los puertos abiertos a Internet (`Internet: 22 · 6443`). Las reglas internas entre nodos (kubelet, Calico, etcd…) **no se dibujan en esta página**: saturarían el diagrama. Van en su propia página (sección 4b).
 - **El tráfico de entrada termina en el borde de la caja SG**, no en el nodo ni en la subred. Así se ve que el SG está en medio del camino y decide qué pasa (como en los diagramas de VPC de la documentación de AWS: Internet gateway → NACL → Security group → instancia).
@@ -144,7 +154,7 @@ fillColor=#FCEDEC;strokeColor=#DD3522;dashed=0;fontStyle=0;fontColor=#DD3522;fon
 - **Margen:** unos 15 px alrededor de las cajas de nodo, más el espacio de la cabecera.
 - **Cabecera abajo** (`verticalAlign=bottom;spacingBottom=4;`) cuando varias flechas salen por arriba de los nodos y cruzarían el texto. Ejemplo: el SG worker del diagrama de referencia.
 - **Dibujo:** la caja va en el XML **antes** que los nodos, para quedar detrás. Las flechas cruzan su borde sin problema: ese cruce es justo el tráfico que el SG filtra.
-- **No usar el escudo** de la librería AWS: es **AWS Shield** (el servicio contra ataques DDoS), no un Security Group.
+- **No usar el icono de AWS Shield** (`resIcon=mxgraph.aws4.shield`): es el servicio contra ataques DDoS, no un Security Group. El escudo que marca el SG es el de la categoría (arriba), que no representa ningún servicio.
 
 ### Internet Gateway en el borde de la VPC
 
@@ -158,14 +168,16 @@ El Internet Gateway es la **puerta** de la VPC: se dibuja **centrado sobre el bo
 
 ## 4b. Página «Reglas internas (SG)»
 
-Muestra qué puertos se abren **entre nodos**. Aprobada el 2026-12-01.
+Muestra qué puertos se abren **entre nodos** y **del CLB a los workers**. Aprobada el 2026-12-01; el SG del CLB y la leyenda se añadieron el 2026-12-06.
 
 - **Misma colocación que la página 1:** el control-plane arriba y los workers abajo, uno al lado del otro, cada uno dentro de la caja roja de su SG. Solo aparecen la nube, la región, la VPC, la subred, los SG y los nodos. No aparecen IGW, S3, SSM ni IAM.
 - **Una flecha por dirección**, no una por regla: `workers → control-plane`, `control-plane → workers`, `worker ↔ worker` y `control-plane ↔ control-plane`.
 - **Entre SG distintos, la flecha va de caja SG a caja SG.** Así se ve que vale para cualquier nodo del grupo. Llega al tramo del borde que no tiene ningún nodo delante (en el grupo de workers, encima del hueco entre los dos), para que no parezca que va a un nodo concreto.
 - **Dentro del mismo SG, la flecha va de nodo a nodo y tiene dos puntas** (`startArrow=block;startFill=1;`), porque la regla vale en los dos sentidos.
 - **Etiqueta = lista de puertos.** Es la excepción a la regla de la sección 5: en esta página las flechas *son* las reglas. Primera línea en negrita con la dirección y después una línea por puerto: `<b>6443/tcp</b> · API Server`. Todo va en un `<div style="text-align:left">`. Si dos flechas van juntas, su etiqueta se aparta a un lado con `<mxPoint x="±85" y="0" as="offset"/>`.
-- **La cabecera del SG** dice la regla de salida (`Salida: todo → 0.0.0.0/0`) en vez de los puertos de Internet, que ya están en la página 1.
+- **La cabecera del SG** dice la regla de salida (`Salida: todo → 0.0.0.0/0`, o `Salida: solo → SG worker 30080 · 30443` en el CLB) en vez de los puertos de Internet, que ya están en la página 1.
+- **SG del CLB** a la izquierda, por encima de los workers, con el icono del Classic LB dentro. Su flecha baja hasta el borde del SG worker por un tramo sin nodos delante (el SG worker es más ancho por la izquierda y lleva la cabecera abajo para dejar paso). Esa flecha son **dos reglas**: la salida del SG del CLB (`clb_to_workers`) y la entrada del SG worker (`worker_nodeport`).
+- **Leyenda** (caja blanca con borde `#232F3E`, título `Leyenda` en negrita) en el hueco libre de la derecha: una miniatura del SG con su icono y una muestra de cada flecha (entrada, dos sentidos, gris). Las flechas de muestra se enganchan a dos puntos invisibles (`text;strokeColor=none;fillColor=none;`, 1×1) para cumplir la comprobación de la sección 8.
 
 ### Elementos que hoy no existen o no se usan (gris)
 
