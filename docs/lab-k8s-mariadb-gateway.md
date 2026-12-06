@@ -4,8 +4,9 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API (canal Standard) con NGINX Gateway Fabric · MariaDB LTS con mariadb-operator · phpMyAdmin · AWS EBS CSI driver. Versiones: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) y la cabecera de cada archivo de `k8s/` |
-| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. `scripts/destroy.sh` completo también validado el 2026-12-05. ⚠️ Sin probar: la caída de un worker entero, y el certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5; probado solo en local el 2026-12-06, ver [certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
-| Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s`. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
+| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo) |
+| ⚠️ Sin probar | La caída de un worker entero. El certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5): probado solo en local el 2026-12-06 ([certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
+| Requisito | [Inicio rápido del README](../README.md#inicio-rápido), pasos 1-3 (repositorio, credenciales y `terraform.tfvars`), y `terraform init`. El clúster se crea en el paso 1 de esta guía. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
 
@@ -14,7 +15,7 @@
 ## Índice
 
 0. [Mapa y prerrequisitos](#0-mapa-y-prerrequisitos)
-1. [Preparar la infraestructura](#1-preparar-la-infraestructura-una-vez)
+1. [Desplegar la infraestructura](#1-desplegar-la-infraestructura)
 2. [Prueba 1 — Deployment](#2-prueba-1--deployment)
 3. [Almacenamiento — AWS EBS CSI driver](#3-almacenamiento--aws-ebs-csi-driver)
 4. [Gateway API con NGINX Gateway Fabric](#4-gateway-api-con-nginx-gateway-fabric)
@@ -34,7 +35,7 @@
 ```mermaid
 flowchart LR
     U["Tu PC<br/>navegador / curl"] -->|"https://phpmyadmin.lab.local<br/>(puerto 443)"| CLB["Classic LB público<br/>(Terraform, clb.tf)<br/>80 → 30080 · 443 → 30443"]
-    CLB --> SG["SG worker_nodeport<br/>TCP 30080/30443<br/>solo desde el CLB"]
+    CLB --> SG["Regla worker_nodeport<br/>(SG de los workers)<br/>TCP 30080/30443<br/>solo desde el CLB"]
     SG --> NP["NodePort 30443<br/>en cualquier worker<br/>(kube-proxy)"]
     NP --> GW["Pod nginx del Gateway<br/>lab-gateway<br/>(abre el TLS)"]
     GW -->|"HTTPRoute<br/>host phpmyadmin.lab.local"| PMA["Service + pod<br/>phpmyadmin"]
@@ -55,7 +56,7 @@ flowchart LR
 | **Gateway API v1.6.3** | Es la que usa NGINX Gateway Fabric 2.8.1. Por qué la 1.6 y no la 1.7: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | **NGINX Gateway Fabric** | La implementación de Gateway API de NGINX: mismo motor que ingress-nginx, pero mantenida. Tiene dos partes: un **controlador** que lee los recursos y un **nginx por Gateway** que atiende el tráfico |
 | **Un solo CLB para todas las apps** | En modo TCP el CLB solo pasa el tráfico. Quien lee el nombre (`Host` en HTTP, SNI en HTTPS) y reparte a cada app es el Gateway. Las apps usan `ClusterIP` |
-| **El Gateway sigue en NodePort** | El CLB entrega en los puertos 30080/30443 de los dos workers. Cada NodePort corresponde a un *listener* del Gateway (80 y 443) |
+| **El Gateway usa NodePort** | El CLB entrega en los puertos 30080/30443 de los dos workers. Cada NodePort corresponde a un *listener* del Gateway (80 y 443) |
 | **Entrada solo por el CLB** | La regla `worker_nodeport` abre **solo** 30080 y 30443, y **solo** al security group del CLB. Un `curl` directo a `<IP_worker>:30080` no responde (validado el 2026-12-04) |
 | **HTTPS con una CA local** | El Gateway abre el HTTPS con un certificado que firmas en el paso 4.3 con tu propia autoridad (CA), instalada en tus navegadores: sin aviso de seguridad y sin dominio. La CA solo puede firmar nombres `lab.local`. Ninguna clave se guarda en el repositorio. Detalles y opción futura con cert-manager: [certificados-https.md](certificados-https.md). phpMyAdmin solo se sirve por HTTPS: el HTTP redirige |
 | **mariadb-operator** | Un programa dentro del clúster que hace de administrador de bases de datos: a partir de un recurso `MariaDB` crea el StatefulSet, configura la replicación y, si cae el primario, promueve una réplica. Usa la imagen **oficial** de MariaDB (con parches), no la de Bitnami |
@@ -63,7 +64,7 @@ flowchart LR
 | **MariaDB nunca se expone** | Solo tiene Services `ClusterIP`. Desde internet solo se llega a phpMyAdmin, por HTTPS y con login |
 | **EBS CSI driver** | Sin *cloud provider*, Kubernetes no sabe crear discos en AWS. Este driver lo hace |
 
-**Coste** (precios consultados el 2026-11-25 en `eu-south-2a`; el Spot cambia a diario). El stack nuevo usa los mismos recursos de AWS que el anterior:
+**Coste** (precios consultados el 2026-11-25 en `eu-south-2a`; el Spot cambia a diario):
 
 | Concepto | USD/h |
 |---|---|
@@ -81,18 +82,12 @@ flowchart LR
 helm version --short
 ```
 ```bash
-kubectl config current-context
-```
-```bash
-kubectl get nodes
-```
-```bash
 ls ~/.local/share/lab-k8s-ca/
 ```
 | Esperado | Si no |
 |---|---|
-| `v4.x` · `dev-k8s` · 3 nodos `Ready` | Contexto distinto: `source scripts/setup-kubeconfig.sh`. Clúster no desplegado: paso 1 |
-| `rootCA-key.pem  rootCA.pem` | La CA local no existe: créala e instálala una vez ([certificados-https.md](certificados-https.md), 3.1-3.2). Se puede hacer sin clúster |
+| `v4.x` | Instala Helm 4 |
+| `rootCA-key.pem  rootCA.pem` | La CA local no existe: créala e instálala una vez ([certificados-https.md](certificados-https.md), 3.1-3.2). Se hace sin clúster |
 
 Repositorio de Helm del EBS CSI driver (una sola vez; `update` también arregla los índices viejos de otros repositorios):
 ```bash
@@ -105,19 +100,17 @@ helm repo update
 
 ---
 
-## 1. Preparar la infraestructura (una vez)
+## 1. Desplegar la infraestructura
 
-Estos cambios **ya están en el repositorio**. Aquí se explica qué hacen y cómo comprobarlos.
+Lo que el laboratorio necesita de AWS **ya está en el código** (tabla de abajo). En cada sesión solo hay que planificar y aplicar (1.1 y 1.2).
 
 | Archivo | Cambio | Por qué |
 |---|---|---|
 | `iam.tf` | `aws_iam_role_policy_attachment.worker_ebs_csi` → `AmazonEBSCSIDriverPolicyV2`, **solo en el rol de los workers** | El controlador del driver crea, adjunta y borra discos. Corre solo en los workers porque no tolera el *taint* del control plane. La política V2 solo puede gestionar volúmenes con `ebs.csi.aws.com/cluster=true`, así que no puede borrar los discos raíz |
 | `instances.tf` | `metadata_options` (IMDSv2 `required`, `http_put_response_hop_limit = 2`) en todas las instancias | Los pods del driver están a un salto de la máquina y necesitan el servicio de metadatos |
 | `clb.tf`, `security_group.tf` y `security_group_rules.tf` | Classic Load Balancer público con listeners TCP 80 → 30080 y 443 → 30443 hacia los dos workers. La regla `worker_nodeport` solo abre 30080/30443 al security group del CLB | Una sola entrada para todas las apps, que Terraform crea y borra. Nadie puede saltarse el CLB entrando por la IP de un worker |
-| `variables.tf` / `terraform.tfvars` | `worker_instance_type = "c7i-flex.large"` (4 GB) | Con `t3.small` (2 GB) no caben con margen 3 réplicas de base de datos + Gateway + operador + driver. Medido el 2026-12-05 con todo el laboratorio: el worker más cargado (2 réplicas de MariaDB) pedía 1000 Mi de *requests* (26 %) y sumaba 3168 Mi de *limits* (85 %); el otro, 488 Mi (13 %) y 1344 Mi (36 %) |
+| `variables.tf` | `worker_instance_type = "c7i-flex.large"` (4 GB), valor por defecto | Con `t3.small` (2 GB) no caben con margen 3 réplicas de base de datos + Gateway + operador + driver. Medido el 2026-12-05 con todo el laboratorio: el worker más cargado (2 réplicas de MariaDB) pedía 1000 Mi de *requests* (26 %) y sumaba 3168 Mi de *limits* (85 %); el otro, 488 Mi (13 %) y 1344 Mi (36 %) |
 
-> `c7i-flex.large` ya es el valor por defecto de `worker_instance_type` en `variables.tf`: no hace falta ponerlo en `terraform.tfvars`.
->
 > ⚠️ **Si cambias `env_prefix` o `aws_region`** en `terraform.tfvars`, cambia también `dev-k8s` y `eu-south-2` en `k8s/aws-ebs-csi-driver/custom-values.yaml` (`region` y la etiqueta `Project`) y pasa `ENV_PREFIX` / `AWS_REGION` a `scripts/k8s-teardown.sh`. Si no, el barrido del paso 8 no encuentra los discos y siguen cobrando. `scripts/destroy.sh` compara los dos ficheros y se para, sin destruir nada, si no coinciden.
 
 **1.1 · Planificar** (con el clúster destruido)
@@ -126,7 +119,7 @@ terraform plan -out=tfplan
 ```
 | Esperado | Si no |
 |---|---|
-| `Plan: 63 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha + 7 del CLB: el balanceador, su SG, 4 reglas y la regla `worker_nodeport`, que pasa de 1 a 2; comprobado con `terraform plan` el 2026-12-04; el cambio de stack no añade recursos) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado de un despliegue anterior: `terraform destroy` y vuelve a planificar |
+| `Plan: 63 to add, 0 to change, 0 to destroy.` (53 de base + la política del EBS CSI + 2 reglas de Typha + 7 del CLB: el balanceador, su SG, 4 reglas y la regla `worker_nodeport`, que pasa de 1 a 2; comprobado con `terraform plan` el 2026-12-04) e `instance_type = "c7i-flex.large"` ×3 | `change`/`destroy` → quedaba estado de un despliegue anterior: `terraform destroy` y vuelve a planificar |
 
 **1.2 · Aplicar y conectar kubectl**
 ```bash
@@ -135,11 +128,17 @@ terraform apply tfplan
 ```bash
 source scripts/setup-kubeconfig.sh
 ```
-| Esperado |
-|---|
-| `Apply complete! Resources: 63 added` y `✅ CLÚSTER LISTO` (validado el 2026-12-04) |
-| `terraform output clb_dns_name` muestra `dev-k8s-clb-….eu-south-2.elb.amazonaws.com` |
-| 3 nodos `Ready` y contexto `* dev-k8s` |
+```bash
+kubectl config current-context
+```
+```bash
+kubectl get nodes
+```
+| Esperado | Si no |
+|---|---|
+| `Apply complete! Resources: 63 added` y `✅ CLÚSTER LISTO` (validado el 2026-12-04) | — |
+| `terraform output clb_dns_name` muestra `dev-k8s-clb-….eu-south-2.elb.amazonaws.com` | — |
+| Contexto `dev-k8s` y 3 nodos `Ready` | Contexto distinto: repite `source scripts/setup-kubeconfig.sh` en esta terminal |
 
 **1.3 · Comprobar IMDS** (opcional)
 ```bash
@@ -345,7 +344,7 @@ Archivos: `k8s/nginx-gateway-fabric/custom-values.yaml` (chart) y `k8s/nginx-gat
 |---|---|---|---|
 | `GatewayClass` | `nginx` | El chart (4.2) | "Los Gateways de esta clase los atiende NGINX Gateway Fabric" |
 | `Gateway` | `lab-gateway` (namespace `nginx-gateway`) | Tú, con `gateway.yaml` (4.4) | Escucha en el 80 (HTTP) y en el 443 (HTTPS con el certificado `lab-gateway-tls`). Solo acepta rutas del namespace `lab` |
-| `HTTPRoute` | `phpmyadmin` y `phpmyadmin-redirect` (namespace `lab`) | Tú, con `k8s/phpmyadmin/httproute.yaml` (7.2) | "Las peticiones a `phpmyadmin.lab.local` van al Service `phpmyadmin`" |
+| `HTTPRoute` | `phpmyadmin` y `phpmyadmin-redirect` (namespace `lab`) | Tú, con `k8s/phpmyadmin/httproute.yaml` (7.2) | "Las peticiones a `phpmyadmin.lab.local` por HTTPS van al Service `phpmyadmin`; por HTTP, se redirigen a HTTPS" |
 
 **4.1 · Instalar los CRD de Gateway API** (canal Standard, v1.6.3)
 
@@ -412,13 +411,13 @@ rm -rf "$TLS_DIR"
 
 | Parte del comando | Para qué |
 |---|---|
-| `-CA` / `-CAkey` | Firma tu CA local en vez del propio certificado (eso era el "autofirmado") |
+| `-CA` / `-CAkey` | Lo firma tu CA local. Sin estas dos opciones, el certificado se firmaría a sí mismo (*autofirmado*) y el navegador avisaría |
 | `-subj "/CN=*.lab.local"` | Sin datos personales: este certificado lo ve cualquiera que entre al CLB |
 | `subjectAltName=DNS:*.lab.local` | El nombre que comprueban los navegadores. El `*` cubre un solo nivel: `phpmyadmin.lab.local` sí, `a.b.lab.local` no |
-| `basicConstraints`, `keyUsage`, `extendedKeyUsage` | "Soy un certificado de servidor web, no una CA". Sin ellas, `openssl` lo marcaría como CA (`CA:TRUE`, comprobado el 2026-12-06): mínimo privilegio, cada certificado solo puede hacer su trabajo |
+| `basicConstraints`, `keyUsage`, `extendedKeyUsage` | Dicen "soy un certificado de servidor web, no una CA". Sin ellas, `openssl` lo marcaría como CA (`CA:TRUE`, comprobado el 2026-12-06). Es mínimo privilegio: cada certificado solo puede hacer su trabajo |
 | `-days 7` | Vida corta: si la clave del Secret se filtra, caduca pronto. Si el clúster vive más de 7 días, repite este paso: borra antes el Secret con `kubectl -n nginx-gateway delete secret lab-gateway-tls`. ⚠️ Sin comprobar que el Gateway recoge el nuevo sin reiniciarse |
 
-> Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Antes de repetir, borra la carpeta temporal, que puede haberse quedado con una clave: `rm -rf "$TLS_DIR"`. Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06.
+> Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Antes de repetir, borra la carpeta temporal, que puede haberse quedado con una clave: `rm -rf "$TLS_DIR"`. Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06. En ese caso, en 7.3 usa `-k` en lugar de `--cacert …`.
 
 **4.4 · Crear el Gateway**
 ```bash
@@ -451,14 +450,16 @@ aws elb describe-instance-health --profile dev --region eu-south-2 \
 ```bash
 terraform output -raw clb_dns_name; echo
 ```
+Copia ese nombre en `<CLB_DNS>`:
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://<CLB_DNS>/
 ```
 ```bash
 terraform output worker_public_ips
 ```
+Copia cualquiera de las dos IP en `<IP_worker>`:
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" --max-time 5 http://<IP_worker_1>:30080/
+curl -s -o /dev/null -w "%{http_code}\n" --max-time 5 http://<IP_worker>:30080/
 ```
 | Esperado | Por qué |
 |---|---|
@@ -583,6 +584,8 @@ kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"
 |---|
 | `{"mariadb-0":"Primary","mariadb-1":"Replica","mariadb-2":"Replica"}` |
 
+> Los pasos 6.4 a 6.7 suponen este reparto, que es el normal tras 5.2. Si el primario es otro pod, en 6.4 lee de una réplica y en 6.5-6.7 usa el nombre del primario en lugar de `mariadb-0` (y su PVC `storage-mariadb-N`).
+
 **6.3 · Escribir un dato en el primario**
 
 Se escribe a través del Service `mariadb-primary`, así que funciona sea cual sea el pod primario:
@@ -612,7 +615,7 @@ kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.vo
 ```
 Apunta el `vol-…`.
 
-**6.6 · Provocar un failover: borrar el pod primario** (si en 6.2 el primario no era `mariadb-0`, cambia el nombre aquí y en 6.5)
+**6.6 · Provocar un failover: borrar el pod primario**
 ```bash
 kubectl -n lab delete pod mariadb-0 --wait=false
 ```
@@ -621,7 +624,7 @@ kubectl -n lab get mariadb -w
 ```
 | Esperado (validado el 2026-12-05) | Por qué |
 |---|---|
-| En menos de 1 s, `STATUS` pasa por `Switching primary to 'mariadb-1'` y `PRIMARY` cambia a `mariadb-1` | `autoFailover: true`: el operador promueve una réplica sana y la otra se conecta a ella. El Service `mariadb-primary` pasa a apuntar al nuevo primario |
+| En menos de 1 s, `STATUS` pasa por `Switching primary to 'mariadb-1'` y `PRIMARY` cambia a `mariadb-1`. Puede salir `mariadb-2`: entonces cambia los papeles en 6.7 | `autoFailover: true`: el operador promueve la réplica más al día y la otra se conecta a ella. El Service `mariadb-primary` pasa a apuntar al nuevo primario |
 | A veces aparece después `Recovering replicas` | El antiguo primario volvió con el error 1236 y el operador lo está rehaciendo con una copia física (Jobs `mariadb-pb-recovery-…` y `mariadb-0-pb-init`). En las dos pruebas del 2026-12-05 pasó una vez (tardó ~1 min) y la otra no hizo falta |
 | Vuelve a `True   Running` con `PRIMARY mariadb-1` | Entre 30 s y ~1,5 min después |
 
@@ -644,7 +647,7 @@ kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"
 | Esperado | Por qué |
 |---|---|
 | **El mismo `vol-…`** que en 6.5 y `hola persistencia` | El StatefulSet vuelve a crear `mariadb-0` y lo enlaza con **su** PVC `storage-mariadb-0`: el dato vive en el disco EBS, no en el pod. Si hubo recuperación, el disco es el mismo pero su contenido se rehízo desde la copia de otra réplica |
-| `{"mariadb-0":"Replica","mariadb-1":"Primary","mariadb-2":"Replica"}` | El operador no devuelve el primario solo |
+| `{"mariadb-0":"Replica","mariadb-1":"Primary","mariadb-2":"Replica"}` | El operador no devuelve el primario a `mariadb-0` por su cuenta: se hace en 6.8 |
 
 **6.8 · Devolver el primario a `mariadb-0` (*switchover*)**
 ```bash
@@ -807,8 +810,7 @@ kubectl config use-context minikube
 | No aparece el Service `lab-gateway-nginx`, o sin `30080`/`30443` | El Gateway no se creó, o los NodePort de `custom-values.yaml` no coinciden con los puertos de sus listeners | `kubectl -n nginx-gateway get gateway,svc`; revisa `nginx.service.nodePorts` (`listenerPort` 80 y 443) |
 | `curl` a `<IP_worker>:30080` sin respuesta (`000`) | Es lo esperado: el NodePort solo acepta tráfico del CLB | Entra por el CLB: `terraform output -raw clb_dns_name` (puerto 80) |
 | `curl` al CLB: `Could not resolve host` | El nombre DNS de un balanceador recién creado puede tardar unos minutos en existir | Espera y repite |
-| `curl` al CLB sin respuesta, o workers `OutOfService` en 4.5 | El Gateway no existe o su pod nginx no está listo, o los NodePort no coinciden con `local.clb_ports` (`locals.tf`) | `kubectl -n nginx-gateway get pods,svc`: debe salir `80:30080/TCP,443:30443/TCP` |
-| `curl` al CLB devuelve `000` justo después de crear el Gateway | Los workers aún están `OutOfService` en el CLB | Espera ~1 min y repite (4.5) |
+| `curl` al CLB devuelve `000`, o workers `OutOfService` en 4.5 | Justo después de crear el Gateway es normal: el CLB tarda ~1 min en darlos por sanos. Si sigue, el Gateway no existe, su pod nginx no está listo o los NodePort no coinciden con `local.clb_ports` (`locals.tf`) | Espera ~1 min y repite (4.5). Si sigue: `kubectl -n nginx-gateway get pods,svc` debe mostrar `80:30080/TCP,443:30443/TCP` |
 | `404` en phpMyAdmin | Falta el nombre (`--resolve` o `/etc/hosts`), la línea de `/etc/hosts` no apunta a una IP actual del CLB, o las HTTPRoute no están aceptadas | 7.2 / 7.3 / 7.5 |
 | HTTPRoute con `Accepted False` y `NotAllowedByListeners` | La ruta no está en el namespace `lab` (el Gateway solo acepta rutas de `lab`) | Aplica `k8s/phpmyadmin/httproute.yaml` sin cambiar su namespace |
 | `ImagePullBackOff` en MariaDB | Etiqueta de imagen mal escrita | `kubectl -n lab describe pod mariadb-0`; debe ser `docker.io/library/mariadb:12.3.4` |
@@ -824,8 +826,8 @@ kubectl config use-context minikube
 | `destroy.sh` se para en ① con `No se pudieron leer env_prefix / aws_region` | Falta `terraform init` o `terraform.tfvars` | `terraform init` y repite |
 | `destroy.sh` se para en ② con `El contexto 'dev-k8s' apunta a …` | kubeconfig de un despliegue anterior | `source scripts/setup-kubeconfig.sh` y repite. No se ha destruido nada |
 | `destroy.sh` se para en ② con `El API server … no responde` | El contexto es correcto pero el clúster no contesta | Revisa el clúster (red, puerto 6443, nodos). No se ha destruido nada |
-| `destroy.sh` se para en ④ con `Siguen vivos balanceadores dev-k8s-*` | Un balanceador que Terraform ya no conoce (creado a mano o de un despliegue anterior) sigue cobrando | Bórralo en la consola (EC2 → Load Balancers) o con `aws elb delete-load-balancer --load-balancer-name <nombre>` (Classic) y repite |
 | `destroy.sh` se para en ③ | `k8s-teardown.sh` devolvió `1`: quedan PVs de EBS, o discos o snapshots del driver sin borrar (por ejemplo, sin terminal interactiva y sin `--yes`) | Revisa los mensajes del teardown; `kubectl -n kube-system logs deploy/ebs-csi-controller -c ebs-plugin`. Si solo faltaba confirmar, repite con `--yes`. No se ha destruido nada |
+| `destroy.sh` se para en ④ con `Siguen vivos balanceadores dev-k8s-*` | Un balanceador que Terraform ya no conoce (creado a mano o de un despliegue anterior) sigue cobrando | Bórralo en la consola (EC2 → Load Balancers) o con `aws elb delete-load-balancer --load-balancer-name <nombre>` (Classic) y repite |
 
 ---
 
