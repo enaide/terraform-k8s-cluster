@@ -175,7 +175,7 @@ terraform-bootcamp/
 │   └── skills/flujo-pr/        # comando /flujo-pr y estilo de los PR (estilo-pr.md)
 ├── .github/
 │   └── pull_request_template.md # esqueleto de la descripción de los PR
-├── .gitignore                  # .terraform, *.tfstate, *.tfvars, tfplan, runbook local, ajustes locales de Claude
+├── .gitignore                  # .terraform, *.tfstate, *.tfvars, tfplan, claves (*.key, *-key.pem), runbook local, ajustes locales
 ├── CLAUDE.md                   # reglas de trabajo para Claude Code
 ├── README.md
 ├── iam.tf                      # roles, políticas e instance profiles por tipo de nodo
@@ -192,6 +192,7 @@ terraform-bootcamp/
 ├── wait.tf                     # null_resource que valida el clúster
 ├── docs/
 │   ├── lab-k8s-mariadb-gateway.md      # guía del laboratorio MariaDB / Gateway API / Helm
+│   ├── certificados-https.md           # CA local del HTTPS (crear, instalar, renovar, quitar) y diseño con cert-manager
 │   ├── explicacion-security-groups.md  # qué hace cada regla de los Security Groups, con analogías
 │   ├── arquitectura-infraestructura.drawio # diagramas de arquitectura (draw.io)
 │   ├── guia-estilos-diagramas.md       # reglas de estilo para los diagramas
@@ -350,12 +351,12 @@ Guía completa paso a paso: **[docs/lab-k8s-mariadb-gateway.md](docs/lab-k8s-mar
 |---|---|---|
 | 2 | Deployment: aplicar, escalar, *rolling update*, `rollout undo`, autocuración | `k8s/01-nginx-deployment/nginx.yaml` (manifiesto propio) |
 | 3 | Discos EBS dinámicos: StorageClass `gp3` por defecto, cifrada, `WaitForFirstConsumer`, `reclaimPolicy: Delete` | `k8s/aws-ebs-csi-driver/custom-values.yaml` |
-| 4 | Gateway API: GatewayClass, Gateway con HTTP y HTTPS (certificado autofirmado) en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/nginx-gateway-fabric/custom-values.yaml`, `k8s/nginx-gateway-fabric/gateway.yaml` y `clb.tf` |
+| 4 | Gateway API: GatewayClass, Gateway con HTTP y HTTPS (certificado firmado por una CA local, sin aviso en tus navegadores) en NodePort fijo 30080/30443, detrás de un Classic Load Balancer creado por Terraform | `k8s/nginx-gateway-fabric/custom-values.yaml`, `k8s/nginx-gateway-fabric/gateway.yaml`, `clb.tf` y [`docs/certificados-https.md`](docs/certificados-https.md) |
 | 5-6 | Un operador de Kubernetes: MariaDB 12.3 LTS como StatefulSet de 3 réplicas con replicación, un PVC de 1 GiB por réplica, *failover* automático y persistencia | `k8s/mariadb-operator/custom-values.yaml` y `k8s/mariadb/custom-values.yaml` |
 | 7 | phpMyAdmin detrás del Gateway, solo por HTTPS (HTTPRoute con redirección) y con login | `k8s/phpmyadmin/phpmyadmin.yaml` y `k8s/phpmyadmin/httproute.yaml` |
 | 8 | Destrucción sin huérfanos | `scripts/destroy.sh` (usa `scripts/k8s-teardown.sh`) |
 
-Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas ni claves**: mariadb-operator genera las de MariaDB en Secrets, phpMyAdmin las pide en su pantalla de login y el certificado TLS del Gateway se crea en la guía (paso 4.3).
+Cada `custom-values.yaml` lleva en su cabecera el chart, la **versión fijada**, el comando de instalación y el motivo de cada valor sobrescrito. **Ningún archivo contiene contraseñas ni claves**: mariadb-operator genera las de MariaDB en Secrets, phpMyAdmin las pide en su pantalla de login y el certificado TLS del Gateway se firma en la guía (paso 4.3) con una CA local cuya clave solo vive en tu PC ([`docs/certificados-https.md`](docs/certificados-https.md)).
 
 **Avisos:**
 
@@ -608,7 +609,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 | Severidad | Riesgo | Dónde | Mitigación propuesta |
 |---|---|---|---|
 | Alta (aceptado) | SSH (22) y API Server (6443) abiertos a `0.0.0.0/0` | `cp_ssh`, `worker_ssh`, `cp_k8s_api` | Decisión aceptada para el laboratorio (nodos temporales, IP doméstica dinámica, la API exige certificado de cliente). En un entorno permanente: CIDR de administración `/32`, VPN o SSM Session Manager (el rol ya incluye `AmazonSSMManagedInstanceCore`) |
-| Media | phpMyAdmin (laboratorio) es accesible desde Internet a través del CLB. Va por HTTPS con un certificado autofirmado (el HTTP redirige). Los NodePort solo admiten el SG del CLB | `clb.tf`, `clb_public` (`security_group_rules.tf`), `k8s/phpmyadmin/` | Login con el usuario `lab` (solo su base de datos), contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: certificado de una autoridad (cert-manager) y restringir el origen en `clb_public` |
+| Media | phpMyAdmin (laboratorio) es accesible desde Internet a través del CLB. Va por HTTPS con un certificado de una CA local limitada a `lab.local` (el HTTP redirige; ver [`docs/certificados-https.md`](docs/certificados-https.md)). Los NodePort solo admiten el SG del CLB | `clb.tf`, `clb_public` (`security_group_rules.tf`), `k8s/phpmyadmin/` | Login con el usuario `lab` (solo su base de datos), contraseña aleatoria y destrucción al acabar cada sesión. En un entorno permanente: certificado de una autoridad pública con cert-manager (opción B2 de `docs/certificados-https.md`) y restringir el origen en `clb_public` |
 | Media | Nodos en subred pública con IP pública | `instances.tf`, `main.tf` | Subred privada con NAT, o acceso solo por SSM |
 | Media | Backend sin `encrypt` explícito (el bloqueo `use_lockfile` sí está activo). Nombre genérico que puede compartirse con otro proyecto | `providers.tf` | Activar cifrado; key específica del proyecto |
 | Media | Discos raíz sin `encrypted` explícito | `instances.tf` | `encrypted = true` en `root_block_device` |
