@@ -5,7 +5,7 @@
 | Para qué | Que Chrome y Firefox abran `https://phpmyadmin.lab.local` **sin aviso de seguridad**, sin tener un dominio propio |
 | Opción en uso | **A · CA local propia** (este documento, secciones 1-4). Sustituye al certificado autofirmado del paso 4.3 de la guía |
 | Opción futura | **B · cert-manager** (sección 5): diseño, **no implementado** |
-| Validado | Opción A probada **en local el 2026-12-06** (sección 4), también con la CA instalada de verdad y Chrome real (3.1-3.3). ⚠️ Sin probar todavía en un clúster vivo (pasos 4.3, 7.3 y 7.5 de la [guía](lab-k8s-mariadb-gateway.md)) |
+| Validado | Opción A probada **en local el 2026-12-06** (sección 4), también con la CA instalada de verdad y Chrome real (3.1-3.3). En un clúster vivo, pasos 4.3 y 7.3 de la [guía](lab-k8s-mariadb-gateway.md) validados el 2026-12-06. ⚠️ Sin probar: el paso 7.5 (Chrome y Firefox reales contra el CLB) |
 | Requisito | `openssl` (ya lo usa la guía) y `certutil` del paquete `nss-tools` |
 
 Este documento es la **fuente única** de cómo se crea, se instala, se renueva y se quita la CA local. El certificado de cada sesión se firma en el [paso 4.3 de la guía](lab-k8s-mariadb-gateway.md#4-gateway-api-con-nginx-gateway-fabric).
@@ -224,7 +224,7 @@ Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). La
 | Restricción de nombres: certificado de `www.google.com` firmado por la CA, con las mismas extensiones que el bueno | ✅ `openssl` y `curl`: `permitted subtree violation`. ✅ Chrome: `ERR_CERT_INVALID` (`-207`). ✅ `vfychain` y `tstclnt` de NSS lo rechazan |
 | Instalar y desinstalar con los comandos de 3.2 y 3.5 | ✅ En un `HOME` temporal, con perfil de Firefox en `~/.config/mozilla/firefox`, ejecutados con `zsh` |
 | ⚠️ Firefox ante el certificado de `www.google.com` | Sin comprobar en el navegador: en modo *headless* se queda en la página de error y no hace la captura. Las herramientas de NSS lo rechazan con un mensaje genérico, no el de restricción de nombres. Aun así, el rechazo se debe al nombre: un certificado de `*.lab.local` con las mismas extensiones (e incluso uno con `CA:TRUE`) pasa la misma comprobación |
-| ⚠️ Gateway (NGINX) en un clúster vivo con el certificado nuevo | Sin probar. Mismo tipo de clave (RSA 2048) y mismo Secret que el autofirmado validado el 2026-12-05 |
+| Gateway (NGINX) en un clúster vivo con el certificado nuevo (pasos 4.3 y 7.3) | ✅ Validado el 2026-12-06 contra el CLB: `http://` → `301 https://phpmyadmin.lab.local/` y `curl --cacert ~/.local/share/lab-k8s-ca/rootCA.pem` por HTTPS → `200` |
 | ⚠️ Chrome y Firefox reales contra el CLB (paso 7.5) | Sin probar |
 
 **En el equipo real (2026-12-06), siguiendo 3.1-3.3:**
