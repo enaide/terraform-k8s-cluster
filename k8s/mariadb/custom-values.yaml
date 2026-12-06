@@ -78,6 +78,22 @@ mariadb:
     key: password
     generate: true
 
+  # Reparto entre workers: como mucho 1 pod de diferencia entre nodos (2 + 1
+  # con 2 workers). Es una preferencia (ScheduleAnyway), no una obligación: con
+  # un solo worker vivo, los 3 pods arrancan en él. La opción estricta del
+  # operador (affinity.antiAffinityEnabled) dejaría el tercer pod en Pending.
+  # ⚠️ Solo actúa al crear un pod: Kubernetes no mueve pods que ya funcionan.
+  #    Tras perder un worker, hay que recrear una réplica
+  #    (docs/recuperacion-caida-worker.md, paso 3.6).
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/instance: mariadb
+          app.kubernetes.io/name: mariadb
+
   # Un disco EBS gp3 de 1 GiB por réplica (StorageClass del EBS CSI driver).
   storage:
     size: 1Gi
