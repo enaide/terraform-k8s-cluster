@@ -415,7 +415,7 @@ rm -rf "$TLS_DIR"
 | `-subj "/CN=*.lab.local"` | Sin datos personales: este certificado lo ve cualquiera que entre al CLB |
 | `subjectAltName=DNS:*.lab.local` | El nombre que comprueban los navegadores. El `*` cubre un solo nivel: `phpmyadmin.lab.local` sí, `a.b.lab.local` no |
 | `basicConstraints`, `keyUsage`, `extendedKeyUsage` | Dicen "soy un certificado de servidor web, no una CA". Sin ellas, `openssl` lo marcaría como CA (`CA:TRUE`, comprobado el 2026-12-06). Es mínimo privilegio: cada certificado solo puede hacer su trabajo |
-| `-days 7` | Vida corta: si la clave del Secret se filtra, caduca pronto. Si el clúster vive más de 7 días, repite este paso: borra antes el Secret con `kubectl -n nginx-gateway delete secret lab-gateway-tls`. ⚠️ Sin comprobar que el Gateway recoge el nuevo sin reiniciarse |
+| `-days 7` | Vida corta: si la clave del Secret se filtra, caduca pronto. Si el clúster vive más de 7 días, repite este paso: borra antes el Secret con `kubectl -n nginx-gateway delete secret lab-gateway-tls`. El Gateway sirve el nuevo en unos segundos sin reiniciarse; entre borrar y crear el Secret, el HTTPS no responde (validado el 2026-12-06: certificado nuevo a los ~10 s) |
 
 > Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Antes de repetir, borra la carpeta temporal, que puede haberse quedado con una clave: `rm -rf "$TLS_DIR"`. Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06. En ese caso, en 7.3 usa `-k` en lugar de `--cacert …`.
 
