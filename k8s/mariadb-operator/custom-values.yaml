@@ -9,11 +9,11 @@
 #   helm upgrade --install mariadb-operator-crds \
 #     oci://ghcr.io/mariadb-operator/charts/mariadb-operator-crds \
 #     --kube-context dev-k8s --namespace mariadb-operator --create-namespace \
-#     --version 26.10.2
+#     --version 26.10.2 --wait
 #   helm upgrade --install mariadb-operator \
 #     oci://ghcr.io/mariadb-operator/charts/mariadb-operator \
 #     --kube-context dev-k8s --namespace mariadb-operator \
-#     --version 26.10.2 -f k8s/mariadb-operator/custom-values.yaml
+#     --version 26.10.2 -f k8s/mariadb-operator/custom-values.yaml --wait
 #
 # Qué es un operador: un programa dentro del clúster que entiende un recurso
 # nuevo ("MariaDB") y hace el trabajo de un administrador de bases de datos:

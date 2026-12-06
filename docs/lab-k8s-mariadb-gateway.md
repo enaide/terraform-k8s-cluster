@@ -139,7 +139,10 @@ source scripts/setup-kubeconfig.sh
 
 **1.3 · Comprobar IMDS** (opcional)
 ```bash
-aws ec2 describe-instances --profile dev --region eu-south-2 --filters "Name=tag:Name,Values=dev-k8s-*" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].[Tags[?Key=='Name']|[0].Value,InstanceType,MetadataOptions.HttpTokens,MetadataOptions.HttpPutResponseHopLimit]" --output table
+aws ec2 describe-instances --profile dev --region eu-south-2 \
+  --filters "Name=tag:Name,Values=dev-k8s-*" "Name=instance-state-name,Values=running" \
+  --query "Reservations[].Instances[].[Tags[?Key=='Name']|[0].Value,InstanceType,MetadataOptions.HttpTokens,MetadataOptions.HttpPutResponseHopLimit]" \
+  --output table
 ```
 | Esperado (validado) |
 |---|
@@ -249,7 +252,9 @@ Valores: `k8s/aws-ebs-csi-driver/custom-values.yaml`.
 
 **3.1 · Instalar**
 ```bash
-helm upgrade --install aws-ebs-csi-driver aws-ebs-csi-driver/aws-ebs-csi-driver --kube-context dev-k8s --namespace kube-system --version 2.68.1 -f k8s/aws-ebs-csi-driver/custom-values.yaml --wait --timeout 5m
+helm upgrade --install aws-ebs-csi-driver aws-ebs-csi-driver/aws-ebs-csi-driver \
+  --kube-context dev-k8s --namespace kube-system --version 2.68.1 \
+  -f k8s/aws-ebs-csi-driver/custom-values.yaml --wait
 ```
 El chart muestra notas sobre las políticas V2 y las imágenes `-fips`. Son informativas: ya usamos la V2.
 
@@ -292,7 +297,9 @@ kubectl -n lab wait pod/pvc-test --for=condition=Ready --timeout=180s
 kubectl -n lab get pvc pvc-test
 ```
 ```bash
-aws ec2 describe-volumes --profile dev --region eu-south-2 --filters Name=tag:Project,Values=dev-k8s Name=tag:ManagedBy,Values=aws-ebs-csi-driver --query "Volumes[].[VolumeId,Size,VolumeType,Encrypted,State]" --output table
+aws ec2 describe-volumes --profile dev --region eu-south-2 \
+  --filters Name=tag:Project,Values=dev-k8s Name=tag:ManagedBy,Values=aws-ebs-csi-driver \
+  --query "Volumes[].[VolumeId,Size,VolumeType,Encrypted,State]" --output table
 ```
 | Esperado (validado) |
 |---|
@@ -340,7 +347,8 @@ Archivos: `k8s/nginx-gateway-fabric/custom-values.yaml` (chart) y `k8s/nginx-gat
 
 Gateway API no viene con Kubernetes: sus tipos (`Gateway`, `HTTPRoute`…) se instalan como CRD. El chart de NGINX Gateway Fabric no los instala.
 ```bash
-kubectl --context dev-k8s apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+kubectl --context dev-k8s apply --server-side \
+  -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
 ```
 ```bash
 kubectl get crd -o name | grep gateway.networking.k8s.io
@@ -351,7 +359,9 @@ kubectl get crd -o name | grep gateway.networking.k8s.io
 
 **4.2 · Instalar NGINX Gateway Fabric**
 ```bash
-helm upgrade --install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --kube-context dev-k8s --namespace nginx-gateway --create-namespace --version 2.8.1 -f k8s/nginx-gateway-fabric/custom-values.yaml --wait --timeout 5m
+helm upgrade --install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric \
+  --kube-context dev-k8s --namespace nginx-gateway --create-namespace \
+  --version 2.8.1 -f k8s/nginx-gateway-fabric/custom-values.yaml --wait
 ```
 ```bash
 kubectl -n nginx-gateway get pods
@@ -370,7 +380,9 @@ El listener HTTPS necesita un certificado y su clave privada. La clave no va al 
 TLS_DIR=$(mktemp -d)
 ```
 ```bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj "/CN=*.lab.local" -addext "subjectAltName=DNS:*.lab.local" -keyout "$TLS_DIR/tls.key" -out "$TLS_DIR/tls.crt"
+openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
+  -subj "/CN=*.lab.local" -addext "subjectAltName=DNS:*.lab.local" \
+  -keyout "$TLS_DIR/tls.key" -out "$TLS_DIR/tls.crt"
 ```
 ```bash
 kubectl -n nginx-gateway create secret tls lab-gateway-tls --cert="$TLS_DIR/tls.crt" --key="$TLS_DIR/tls.key"
@@ -408,7 +420,9 @@ kubectl -n nginx-gateway describe gateway lab-gateway
 
 Comprueba que el CLB ve sanos a los dos workers. Hasta que creas el Gateway (4.4) nadie escucha en el 30080, así que antes salen `OutOfService`: es normal. El Classic usa la API antigua (`aws elb`, no `aws elbv2`).
 ```bash
-aws elb describe-instance-health --profile dev --region eu-south-2 --load-balancer-name dev-k8s-clb --query "InstanceStates[].[InstanceId,State]" --output table
+aws elb describe-instance-health --profile dev --region eu-south-2 \
+  --load-balancer-name dev-k8s-clb \
+  --query "InstanceStates[].[InstanceId,State]" --output table
 ```
 ```bash
 terraform output -raw clb_dns_name; echo
@@ -462,10 +476,16 @@ Archivos: `k8s/mariadb-operator/custom-values.yaml` (el operador) y `k8s/mariadb
 
 **5.1 · Instalar el operador** (primero los CRD, después el operador)
 ```bash
-helm upgrade --install mariadb-operator-crds oci://ghcr.io/mariadb-operator/charts/mariadb-operator-crds --kube-context dev-k8s --namespace mariadb-operator --create-namespace --version 26.10.2 --wait --timeout 5m
+helm upgrade --install mariadb-operator-crds \
+  oci://ghcr.io/mariadb-operator/charts/mariadb-operator-crds \
+  --kube-context dev-k8s --namespace mariadb-operator --create-namespace \
+  --version 26.10.2 --wait
 ```
 ```bash
-helm upgrade --install mariadb-operator oci://ghcr.io/mariadb-operator/charts/mariadb-operator --kube-context dev-k8s --namespace mariadb-operator --version 26.10.2 -f k8s/mariadb-operator/custom-values.yaml --wait --timeout 5m
+helm upgrade --install mariadb-operator \
+  oci://ghcr.io/mariadb-operator/charts/mariadb-operator \
+  --kube-context dev-k8s --namespace mariadb-operator \
+  --version 26.10.2 -f k8s/mariadb-operator/custom-values.yaml --wait
 ```
 ```bash
 kubectl -n mariadb-operator get pods
@@ -476,7 +496,9 @@ kubectl -n mariadb-operator get pods
 
 **5.2 · Crear la base de datos** (unos 40 s el 2026-12-05: los 3 pods arrancan a la vez y después el operador configura la replicación)
 ```bash
-helm upgrade --install mariadb oci://ghcr.io/mariadb-operator/charts/mariadb-cluster --kube-context dev-k8s --namespace lab --create-namespace --version 26.10.2 -f k8s/mariadb/custom-values.yaml
+helm upgrade --install mariadb oci://ghcr.io/mariadb-operator/charts/mariadb-cluster \
+  --kube-context dev-k8s --namespace lab --create-namespace \
+  --version 26.10.2 -f k8s/mariadb/custom-values.yaml
 ```
 Sigue el progreso hasta que `READY` sea `True` (Ctrl+C para salir):
 ```bash
@@ -509,7 +531,10 @@ Además, el operador crea por su cuenta (validado el 2026-12-05):
 
 Los 3 discos en AWS:
 ```bash
-aws ec2 describe-volumes --profile dev --region eu-south-2 --filters Name=tag:Project,Values=dev-k8s Name=tag:ManagedBy,Values=aws-ebs-csi-driver --query "Volumes[].[VolumeId,Size,State,Tags[?Key=='kubernetes.io/created-for/pvc/name']|[0].Value]" --output table
+aws ec2 describe-volumes --profile dev --region eu-south-2 \
+  --filters Name=tag:Project,Values=dev-k8s Name=tag:ManagedBy,Values=aws-ebs-csi-driver \
+  --query "Volumes[].[VolumeId,Size,State,Tags[?Key=='kubernetes.io/created-for/pvc/name']|[0].Value]" \
+  --output table
 ```
 | Esperado |
 |---|
@@ -538,7 +563,11 @@ kubectl -n lab get mariadb mariadb -o jsonpath='{.status.replication.roles}{"\n"
 
 Se escribe a través del Service `mariadb-primary`, así que funciona sea cual sea el pod primario:
 ```bash
-kubectl -n lab exec mariadb-0 -c mariadb -- mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -h mariadb-primary -e "CREATE TABLE IF NOT EXISTS lab.pruebas (id INT AUTO_INCREMENT PRIMARY KEY, msg VARCHAR(100)); INSERT INTO lab.pruebas (msg) VALUES ('hola persistencia'); SELECT COUNT(*) AS filas FROM lab.pruebas;"
+kubectl -n lab exec mariadb-0 -c mariadb -- \
+  mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -h mariadb-primary -e "
+    CREATE TABLE IF NOT EXISTS lab.pruebas (id INT AUTO_INCREMENT PRIMARY KEY, msg VARCHAR(100));
+    INSERT INTO lab.pruebas (msg) VALUES ('hola persistencia');
+    SELECT COUNT(*) AS filas FROM lab.pruebas;"
 ```
 | Esperado |
 |---|
@@ -554,7 +583,8 @@ kubectl -n lab exec mariadb-1 -c mariadb -- mariadb -uroot -p"$MARIADB_ROOT_PASS
 
 **6.5 · Anotar el disco del primario**
 ```bash
-kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.volumeName}') -o jsonpath='{.spec.csi.volumeHandle}{"\n"}'
+kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.volumeName}') \
+  -o jsonpath='{.spec.csi.volumeHandle}{"\n"}'
 ```
 Apunta el `vol-…`.
 
@@ -578,7 +608,8 @@ Espera a que la base de datos entera esté lista (incluida la recuperación, si 
 kubectl -n lab wait mariadb/mariadb --for=condition=Ready --timeout=600s
 ```
 ```bash
-kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.volumeName}') -o jsonpath='{.spec.csi.volumeHandle}{"\n"}'
+kubectl get pv $(kubectl -n lab get pvc storage-mariadb-0 -o jsonpath='{.spec.volumeName}') \
+  -o jsonpath='{.spec.csi.volumeHandle}{"\n"}'
 ```
 ```bash
 kubectl -n lab exec mariadb-0 -c mariadb -- mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SELECT msg FROM lab.pruebas;"
@@ -636,7 +667,8 @@ kubectl --context dev-k8s apply -f k8s/phpmyadmin/httproute.yaml
 kubectl -n lab get httproute
 ```
 ```bash
-kubectl -n lab get httproute phpmyadmin -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}{"\n"}'
+kubectl -n lab get httproute phpmyadmin \
+  -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}{"\n"}'
 ```
 | Esperado | Si no |
 |---|---|
@@ -650,10 +682,12 @@ dig +short $(terraform output -raw clb_dns_name)
 ```
 Usa una de las IP en `<IP_CLB>`:
 ```bash
-curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" --resolve phpmyadmin.lab.local:80:<IP_CLB> http://phpmyadmin.lab.local/
+curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" \
+  --resolve phpmyadmin.lab.local:80:<IP_CLB> http://phpmyadmin.lab.local/
 ```
 ```bash
-curl -sk -o /dev/null -w "%{http_code}\n" --resolve phpmyadmin.lab.local:443:<IP_CLB> https://phpmyadmin.lab.local/
+curl -sk -o /dev/null -w "%{http_code}\n" \
+  --resolve phpmyadmin.lab.local:443:<IP_CLB> https://phpmyadmin.lab.local/
 ```
 | Esperado | Por qué |
 |---|---|

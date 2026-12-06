@@ -6,7 +6,7 @@
 # Instalar:
 #   helm upgrade --install aws-ebs-csi-driver aws-ebs-csi-driver/aws-ebs-csi-driver \
 #     --kube-context dev-k8s --namespace kube-system --version 2.68.1 \
-#     -f k8s/aws-ebs-csi-driver/custom-values.yaml
+#     -f k8s/aws-ebs-csi-driver/custom-values.yaml --wait
 #
 # Por qué hace falta: el clúster es kubeadm sobre EC2 (sin cloud provider de
 # AWS). Sin este driver, Kubernetes no puede crear discos EBS para los PVC.
