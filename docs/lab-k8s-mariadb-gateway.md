@@ -4,8 +4,8 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API (canal Standard) con NGINX Gateway Fabric · MariaDB LTS con mariadb-operator · phpMyAdmin · AWS EBS CSI driver. Versiones: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) y la cabecera de cada archivo de `k8s/` |
-| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. `scripts/destroy.sh` completo también validado el 2026-12-05. ⚠️ Sin probar: la caída de un worker entero |
-| Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s` |
+| Validado | Pasos 1-3 validados el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-7 y la fase de Kubernetes de `scripts/k8s-teardown.sh` **validados el 2026-12-05** en un clúster vivo: dos instalaciones completas, *failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador (7.5) y teardown. `scripts/destroy.sh` completo también validado el 2026-12-05. ⚠️ Sin probar: la caída de un worker entero, y el certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5; probado solo en local el 2026-12-06, ver [certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
+| Requisito | [Inicio rápido del README](../README.md#inicio-rápido) (pasos 1-5) completado y `kubectl` apuntando a `dev-k8s`. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
 
@@ -57,7 +57,7 @@ flowchart LR
 | **Un solo CLB para todas las apps** | En modo TCP el CLB solo pasa el tráfico. Quien lee el nombre (`Host` en HTTP, SNI en HTTPS) y reparte a cada app es el Gateway. Las apps usan `ClusterIP` |
 | **El Gateway sigue en NodePort** | El CLB entrega en los puertos 30080/30443 de los dos workers. Cada NodePort corresponde a un *listener* del Gateway (80 y 443) |
 | **Entrada solo por el CLB** | La regla `worker_nodeport` abre **solo** 30080 y 30443, y **solo** al security group del CLB. Un `curl` directo a `<IP_worker>:30080` no responde (validado el 2026-12-04) |
-| **HTTPS con certificado autofirmado** | El Gateway abre el HTTPS con un certificado que creas tú en el paso 4.3 (nunca se guarda en el repositorio). phpMyAdmin solo se sirve por HTTPS: el HTTP redirige |
+| **HTTPS con una CA local** | El Gateway abre el HTTPS con un certificado que firmas en el paso 4.3 con tu propia autoridad (CA), instalada en tus navegadores: sin aviso de seguridad y sin dominio. La CA solo puede firmar nombres `lab.local`. Ninguna clave se guarda en el repositorio. Detalles y opción futura con cert-manager: [certificados-https.md](certificados-https.md). phpMyAdmin solo se sirve por HTTPS: el HTTP redirige |
 | **mariadb-operator** | Un programa dentro del clúster que hace de administrador de bases de datos: a partir de un recurso `MariaDB` crea el StatefulSet, configura la replicación y, si cae el primario, promueve una réplica. Usa la imagen **oficial** de MariaDB (con parches), no la de Bitnami |
 | **MariaDB 12.3 LTS** | Versión con soporte largo: la primera del nuevo modelo en el que cada `.3` es LTS. Fechas de soporte: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) |
 | **MariaDB nunca se expone** | Solo tiene Services `ClusterIP`. Desde internet solo se llega a phpMyAdmin, por HTTPS y con login |
@@ -86,9 +86,13 @@ kubectl config current-context
 ```bash
 kubectl get nodes
 ```
+```bash
+ls ~/.local/share/lab-k8s-ca/
+```
 | Esperado | Si no |
 |---|---|
 | `v4.x` · `dev-k8s` · 3 nodos `Ready` | Contexto distinto: `source scripts/setup-kubeconfig.sh`. Clúster no desplegado: paso 1 |
+| `rootCA-key.pem  rootCA.pem` | La CA local no existe: créala e instálala una vez ([certificados-https.md](certificados-https.md), 3.1-3.2). Se puede hacer sin clúster |
 
 Repositorio de Helm del EBS CSI driver (una sola vez; `update` también arregla los índices viejos de otros repositorios):
 ```bash
@@ -373,28 +377,48 @@ kubectl get gatewayclass
 |---|
 | Pod `ngf-nginx-gateway-fabric-…` `1/1 Running` (es el controlador; todavía no hay nginx), un pod `ngf-nginx-gateway-fabric-cert-generator-…` `Completed` (un Job del chart que genera los certificados internos entre el controlador y sus nginx) y GatewayClass `nginx` con `ACCEPTED True` (validado el 2026-12-05) |
 
-**4.3 · Crear el certificado TLS del Gateway** (autofirmado, válido 7 días)
+**4.3 · Crear el certificado TLS del Gateway** (firmado por tu CA local, válido 7 días)
 
-El listener HTTPS necesita un certificado y su clave privada. La clave no va al repositorio: se crea en una carpeta temporal, se guarda en un Secret y se borra.
+El listener HTTPS necesita un certificado y su clave privada. Lo firma tu CA local, la que creaste una vez siguiendo [certificados-https.md](certificados-https.md) (3.1-3.2). La clave del certificado no va al repositorio: se crea en una carpeta temporal, se guarda en un Secret y se borra. La de la CA no sale nunca de tu PC.
+```bash
+LAB_CA="$HOME/.local/share/lab-k8s-ca"
+```
 ```bash
 TLS_DIR=$(mktemp -d)
 ```
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
-  -subj "/CN=*.lab.local" -addext "subjectAltName=DNS:*.lab.local" \
+  -CA "$LAB_CA/rootCA.pem" -CAkey "$LAB_CA/rootCA-key.pem" \
+  -subj "/CN=*.lab.local" \
+  -addext "subjectAltName=DNS:*.lab.local" \
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+  -addext "extendedKeyUsage=serverAuth" \
   -keyout "$TLS_DIR/tls.key" -out "$TLS_DIR/tls.crt"
 ```
 ```bash
-kubectl -n nginx-gateway create secret tls lab-gateway-tls --cert="$TLS_DIR/tls.crt" --key="$TLS_DIR/tls.key"
+openssl verify -CAfile "$LAB_CA/rootCA.pem" "$TLS_DIR/tls.crt"
+```
+```bash
+kubectl -n nginx-gateway create secret tls lab-gateway-tls \
+  --cert="$TLS_DIR/tls.crt" --key="$TLS_DIR/tls.key"
 ```
 ```bash
 rm -rf "$TLS_DIR"
 ```
 | Esperado |
 |---|
-| `secret/lab-gateway-tls created` |
+| `…/tls.crt: OK` (probado en local el 2026-12-06) y `secret/lab-gateway-tls created` |
 
-> El navegador avisará de que el certificado no es de confianza (lo firmas tú, no una autoridad). Es lo esperado en el laboratorio. En producción se usaría cert-manager con Let's Encrypt y un dominio real.
+| Parte del comando | Para qué |
+|---|---|
+| `-CA` / `-CAkey` | Firma tu CA local en vez del propio certificado (eso era el "autofirmado") |
+| `-subj "/CN=*.lab.local"` | Sin datos personales: este certificado lo ve cualquiera que entre al CLB |
+| `subjectAltName=DNS:*.lab.local` | El nombre que comprueban los navegadores. El `*` cubre un solo nivel: `phpmyadmin.lab.local` sí, `a.b.lab.local` no |
+| `basicConstraints`, `keyUsage`, `extendedKeyUsage` | "Soy un certificado de servidor web, no una CA". Sin ellas, `openssl` lo marcaría como CA (`CA:TRUE`, comprobado el 2026-12-06): mínimo privilegio, cada certificado solo puede hacer su trabajo |
+| `-days 7` | Vida corta: si la clave del Secret se filtra, caduca pronto. Si el clúster vive más de 7 días, repite este paso: borra antes el Secret con `kubectl -n nginx-gateway delete secret lab-gateway-tls`. ⚠️ Sin comprobar que el Gateway recoge el nuevo sin reiniciarse |
+
+> Si `openssl` dice `Could not open file or uri for loading issuer private key from -CAkey arg`, la CA local no existe o `LAB_CA` no está definida en esta terminal (la ruta del mensaje empieza por `/rootCA-key.pem`). Para seguir sin CA (con aviso en el navegador), quita la línea `-CA … -CAkey …`: el certificado queda autofirmado, como antes del 2026-12-06.
 
 **4.4 · Crear el Gateway**
 ```bash
@@ -442,7 +466,7 @@ curl -s -o /dev/null -w "%{http_code}\n" --max-time 5 http://<IP_worker_1>:30080
 | `404` por el nombre del CLB, **sin** `:30080` | Todavía no hay ninguna HTTPRoute: el servidor por defecto del Gateway responde `404` (validado el 2026-12-05) |
 | Directo a un worker por `:30080`: `000` (*timeout*) | La regla `worker_nodeport` solo acepta tráfico del CLB. Es correcto (validado el 2026-12-05) |
 
-> Por HTTPS con un nombre que no tiene ruta (`curl -k https://<CLB_DNS>/`) también sale `404`, y el certificado que presenta el Gateway es el `*.lab.local` del paso 4.3 (validado el 2026-12-05). Mientras los workers estén `OutOfService`, `curl` devuelve `000`: el CLB todavía no tiene a quién enviar.
+> Por HTTPS con un nombre que no tiene ruta (`curl -k https://<CLB_DNS>/`) también sale `404`, y el certificado que presenta el Gateway es el `*.lab.local` del paso 4.3 (validado el 2026-12-05 con el certificado autofirmado). Aquí `-k` sigue haciendo falta: el nombre del CLB no es `*.lab.local`. Mientras los workers estén `OutOfService`, `curl` devuelve `000`: el CLB todavía no tiene a quién enviar.
 
 ---
 
@@ -686,13 +710,14 @@ curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" \
   --resolve phpmyadmin.lab.local:80:<IP_CLB> http://phpmyadmin.lab.local/
 ```
 ```bash
-curl -sk -o /dev/null -w "%{http_code}\n" \
+curl -s -o /dev/null -w "%{http_code}\n" \
+  --cacert ~/.local/share/lab-k8s-ca/rootCA.pem \
   --resolve phpmyadmin.lab.local:443:<IP_CLB> https://phpmyadmin.lab.local/
 ```
 | Esperado | Por qué |
 |---|---|
 | `301 https://phpmyadmin.lab.local/` | La ruta `phpmyadmin-redirect` manda al HTTPS |
-| `200` | La ruta `phpmyadmin` lleva a la pantalla de login (`-k`: el certificado es autofirmado) |
+| `200` | La ruta `phpmyadmin` lleva a la pantalla de login. `--cacert` hace que `curl` compruebe el certificado con tu CA local, sin tocar el sistema (antes se usaba `-k`, que no comprueba nada). ⚠️ Con la CA local, sin probar en un clúster vivo |
 
 **7.4 · Contraseña del usuario `lab`**
 ```bash
@@ -705,7 +730,7 @@ El navegador no deja elegir la IP: apunta el nombre a una IP del CLB en tu `/etc
 ```bash
 echo "<IP_CLB> phpmyadmin.lab.local" | sudo tee -a /etc/hosts
 ```
-Abre `https://phpmyadmin.lab.local`, acepta el aviso del certificado autofirmado y entra con `lab` / la contraseña de 7.4. Verás la base de datos `lab` con la tabla `pruebas` del paso 6.
+Abre `https://phpmyadmin.lab.local` en Chrome o Firefox: debe cargar **sin aviso** y con el candado (⚠️ sin probar en un clúster vivo; probado en local el 2026-12-06). Entra con `lab` / la contraseña de 7.4. Verás la base de datos `lab` con la tabla `pruebas` del paso 6.
 
 ---
 
@@ -775,6 +800,10 @@ kubectl config use-context minikube
 | `no matches for kind "Gateway"` (o `HTTPRoute`) | No se instalaron los CRD de Gateway API | Paso 4.1 |
 | GatewayClass `nginx` con `ACCEPTED False` o sin aparecer | El controlador no arrancó o los CRD no son de la versión que espera | `kubectl -n nginx-gateway logs deploy/ngf-nginx-gateway-fabric` y repite 4.1 con v1.6.3 |
 | Gateway con `PROGRAMMED False` y listener `https` con `InvalidCertificateRef` | Falta el Secret `lab-gateway-tls` en `nginx-gateway` | Paso 4.3. Después, el controlador lo detecta solo |
+| Paso 4.3: `Could not open file or uri for loading issuer private key from -CAkey arg` | La CA local no existe, o `LAB_CA` no está definida en esta terminal | Primer bloque de 4.3. Si no existe: [certificados-https.md](certificados-https.md), 3.1-3.2 |
+| Aviso `NET::ERR_CERT_AUTHORITY_INVALID` (Chrome) o `SEC_ERROR_UNKNOWN_ISSUER` (Firefox) | La CA no está instalada en ese navegador, el navegador no se reinició tras instalarla, o el Secret se creó con un certificado autofirmado | [certificados-https.md](certificados-https.md), 3.2 (comprobación). Reinicia el navegador |
+| Aviso de certificado caducado (`ERR_CERT_DATE_INVALID` / `SEC_ERROR_EXPIRED_CERTIFICATE`) | El certificado de 4.3 dura 7 días (o caducó la CA, 365) | Repite 4.3 (nota `-days 7`). CA: [certificados-https.md](certificados-https.md), 3.4 |
+| `curl: (60) SSL certificate problem` en 7.3 | El certificado del Secret no está firmado por la CA de `--cacert` | Repite 4.3 con tu CA local |
 | No aparece el Service `lab-gateway-nginx`, o sin `30080`/`30443` | El Gateway no se creó, o los NodePort de `custom-values.yaml` no coinciden con los puertos de sus listeners | `kubectl -n nginx-gateway get gateway,svc`; revisa `nginx.service.nodePorts` (`listenerPort` 80 y 443) |
 | `curl` a `<IP_worker>:30080` sin respuesta (`000`) | Es lo esperado: el NodePort solo acepta tráfico del CLB | Entra por el CLB: `terraform output -raw clb_dns_name` (puerto 80) |
 | `curl` al CLB: `Could not resolve host` | El nombre DNS de un balanceador recién creado puede tardar unos minutos en existir | Espera y repite |
@@ -808,6 +837,7 @@ kubectl config use-context minikube
 | `k8s/aws-ebs-csi-driver/custom-values.yaml` | Driver EBS: región, etiquetas y StorageClass `gp3` |
 | `k8s/nginx-gateway-fabric/custom-values.yaml` | NGINX Gateway Fabric: NodePort 30080/30443 → listeners 80/443 |
 | `k8s/nginx-gateway-fabric/gateway.yaml` | Gateway `lab-gateway`: listeners HTTP 80 y HTTPS 443 (Secret `lab-gateway-tls`), solo rutas del namespace `lab` |
+| `docs/certificados-https.md` | CA local del HTTPS: por qué, seguridad, crear, instalar, renovar y quitar. Diseño de la opción con cert-manager |
 | `k8s/mariadb-operator/custom-values.yaml` | mariadb-operator: operador, webhook y cert-controller (CRD en su propio chart) |
 | `k8s/mariadb/custom-values.yaml` | MariaDB (chart `mariadb-cluster`): 3 réplicas, replicación con failover automático y recuperación de réplicas (copia física en un PVC gp3 de 2 GiB), gp3 1 GiB, usuario `lab` |
 | `k8s/phpmyadmin/phpmyadmin.yaml` | phpMyAdmin: Deployment + Service hacia `mariadb-primary` |

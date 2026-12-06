@@ -46,7 +46,7 @@ Por ser un laboratorio, las explicaciones y los cambios deben ser sencillos. Nad
    - Solo fusiona Claude cuando el usuario le encarga el flujo completo de ese PR.
    - Después: `git switch main && git pull --ff-only --prune` y borrar la rama local. El rebase cambia los identificadores de los commits: usa `git branch -D` solo si `git diff <rama> main` sale vacío.
 4. **No subas** `.vscode/`, `terraform.tfvars`, `*.tfstate`, `tfplan`, `RUNBOOK-k8s-lab.md` ni `docs/guia-flujo-git-pr-roles.md` (están en `.gitignore`; son locales).
-5. **Contraseñas y claves:** nunca en archivos. mariadb-operator genera las de MariaDB en Secrets (`generate: true`), phpMyAdmin las pide en su login y la clave TLS del Gateway se crea con `openssl` + `kubectl` (paso 4.3 de la guía).
+5. **Contraseñas y claves:** nunca en archivos. mariadb-operator genera las de MariaDB en Secrets (`generate: true`), phpMyAdmin las pide en su login y la clave TLS del Gateway se crea con `openssl` + `kubectl` (paso 4.3 de la guía), firmada por una CA local cuya clave vive solo en `~/.local/share/lab-k8s-ca/` del PC (`docs/certificados-https.md`).
 6. **No inventes:**
    - todo dato sale de los archivos o de la salida real de un comando;
    - lo no comprobado se marca con ⚠️;
