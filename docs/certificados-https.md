@@ -225,6 +225,7 @@ Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). La
 | Instalar y desinstalar con los comandos de 3.2 y 3.5 | ✅ En un `HOME` temporal, con perfil de Firefox en `~/.config/mozilla/firefox`, ejecutados con `zsh` |
 | ⚠️ Firefox ante el certificado de `www.google.com` | Sin comprobar en el navegador: en modo *headless* se queda en la página de error y no hace la captura. Las herramientas de NSS lo rechazan con un mensaje genérico, no el de restricción de nombres. Aun así, el rechazo se debe al nombre: un certificado de `*.lab.local` con las mismas extensiones (e incluso uno con `CA:TRUE`) pasa la misma comprobación |
 | Gateway (NGINX) en un clúster vivo con el certificado nuevo (pasos 4.3 y 7.3) | ✅ Validado el 2026-12-06 contra el CLB: `http://` → `301 https://phpmyadmin.lab.local/` y `curl --cacert ~/.local/share/lab-k8s-ca/rootCA.pem` por HTTPS → `200` |
+| Renovar el certificado con el Gateway en marcha (repetir 4.3 borrando antes el Secret) | ✅ Validado el 2026-12-06: el Gateway sirve el número de serie nuevo unos 10 s después de crear el Secret, sin reiniciar sus pods. `curl --cacert` → `200`. Durante el hueco entre borrar y crear el Secret, el HTTPS no responde |
 | Chrome y Firefox reales contra el CLB (paso 7.5) | ✅ Validado el 2026-12-06: los dos cargan `https://phpmyadmin.lab.local` sin aviso y con el candado |
 
 **En el equipo real (2026-12-06), siguiendo 3.1-3.3:**
