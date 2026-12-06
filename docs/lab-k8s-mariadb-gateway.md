@@ -4,8 +4,8 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API (canal Standard) con NGINX Gateway Fabric · MariaDB LTS con mariadb-operator · phpMyAdmin · AWS EBS CSI driver. Versiones: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) y la cabecera de cada archivo de `k8s/` |
-| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo). Conexión desde VS Code por `port-forward` (7.6) y caída real de un worker Spot con su recuperación: el 2026-12-06 ([recuperacion-caida-worker.md](recuperacion-caida-worker.md)) |
-| ⚠️ Sin probar | El reparto automático de MariaDB entre workers (`topologySpreadConstraints`, añadido el 2026-12-06 y aún sin aplicar en un clúster). El certificado firmado por la CA local en el navegador (paso 7.5): probado solo en local el 2026-12-06; los pasos 4.3 y 7.3 sí están validados en el clúster el 2026-12-06 ([certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
+| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo). El 2026-12-06: HTTPS con el certificado de la CA local (4.3, 7.3 y 7.5, sin aviso en Chrome y Firefox; [certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)), conexión desde VS Code por `port-forward` (7.6) y caída real de un worker Spot con su recuperación ([recuperacion-caida-worker.md](recuperacion-caida-worker.md)) |
+| ⚠️ Sin probar | El reparto automático de MariaDB entre workers (`topologySpreadConstraints`, añadido el 2026-12-06 y aún sin aplicar en un clúster) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido), pasos 1-3 (repositorio, credenciales y `terraform.tfvars`), y `terraform init`. El clúster se crea en el paso 1 de esta guía. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -734,7 +734,7 @@ El navegador no deja elegir la IP: apunta el nombre a una IP del CLB en tu `/etc
 ```bash
 echo "<IP_CLB> phpmyadmin.lab.local" | sudo tee -a /etc/hosts
 ```
-Abre `https://phpmyadmin.lab.local` en Chrome o Firefox: debe cargar **sin aviso** y con el candado (⚠️ sin probar en un clúster vivo; probado en local el 2026-12-06). Entra con `lab` / la contraseña de 7.4. Verás la base de datos `lab` con la tabla `pruebas` del paso 6.
+Abre `https://phpmyadmin.lab.local` en Chrome o Firefox: debe cargar **sin aviso** y con el candado (validado el 2026-12-06 en Chrome y Firefox). Entra con `lab` / la contraseña de 7.4. Verás la base de datos `lab` con la tabla `pruebas` del paso 6.
 
 **7.6 · Conectar desde VS Code (puerto 3306)**
 
