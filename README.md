@@ -193,6 +193,7 @@ terraform-bootcamp/
 ├── docs/
 │   ├── lab-k8s-mariadb-gateway.md      # guía del laboratorio MariaDB / Gateway API / Helm
 │   ├── certificados-https.md           # CA local del HTTPS (crear, instalar, renovar, quitar) y diseño con cert-manager
+│   ├── recuperacion-caida-worker.md    # qué hacer si AWS termina un worker Spot (incidente real del 2026-12-06)
 │   ├── explicacion-security-groups.md  # qué hace cada regla de los Security Groups, con analogías
 │   ├── arquitectura-infraestructura.drawio # diagramas de arquitectura (draw.io)
 │   ├── guia-estilos-diagramas.md       # reglas de estilo para los diagramas
@@ -268,7 +269,7 @@ Revisado el 2026-12-01 (componentes del laboratorio: 2026-12-05). Criterio: **es
 | MariaDB | `12.3.4` (imagen oficial `mariadb`) | 12.3 es LTS: GA el 2026-05-28, soporte de la comunidad hasta el 2029-06-12 ([endoflife.date](https://endoflife.date/mariadb)) | ✅ Validado el 2026-12-05 (guía, pasos 4-7). Arranca `12.3.4-MariaDB-ubu2404-log` |
 | phpMyAdmin | `5.2.3` (imagen oficial `phpmyadmin`) | Última versión publicada en Docker Hub (comprobado el 2026-12-05) | ✅ Validado el 2026-12-05 por `curl` (login del usuario `lab`) y en el navegador (paso 7.5) |
 
-> **Stack actual (desde el 2026-12-05):** Gateway API + NGINX Gateway Fabric, MariaDB con mariadb-operator y phpMyAdmin. Validado el 2026-12-05 en un clúster vivo (pasos 1-7 de `docs/lab-k8s-mariadb-gateway.md`, dos instalaciones completas): Gateway y CLB, MariaDB con replicación, *failover*, recuperación automática de réplicas y *switchover*, phpMyAdmin por HTTPS (login por `curl` y en el navegador, paso 7.5), `scripts/k8s-teardown.sh` (código `0`, sin discos huérfanos) y `scripts/destroy.sh` completo (`63 destroyed`, resumen en ✅ y sin nada del laboratorio en AWS después). ⚠️ Sin probar con este stack: la caída de un worker entero.
+> **Stack actual (desde el 2026-12-05):** Gateway API + NGINX Gateway Fabric, MariaDB con mariadb-operator y phpMyAdmin. Validado el 2026-12-05 en un clúster vivo (pasos 1-7 de `docs/lab-k8s-mariadb-gateway.md`, dos instalaciones completas): Gateway y CLB, MariaDB con replicación, *failover*, recuperación automática de réplicas y *switchover*, phpMyAdmin por HTTPS (login por `curl` y en el navegador, paso 7.5), `scripts/k8s-teardown.sh` (código `0`, sin discos huérfanos) y `scripts/destroy.sh` completo (`63 destroyed`, resumen en ✅ y sin nada del laboratorio en AWS después). La caída real de un worker Spot y su recuperación, sin pérdida de datos, se validó el 2026-12-06 ([`docs/recuperacion-caida-worker.md`](docs/recuperacion-caida-worker.md)).
 
 ## Inicio rápido
 
@@ -624,7 +625,7 @@ Los mensajes son los que emiten los scripts del repositorio o AWS.
 |---|---|---|
 | 1 | Un único control-plane Spot con etcd en el disco raíz y sin backup: una interrupción pierde el clúster | Control-plane On-Demand o varios CP, y backup de etcd |
 | 1 | La cuota Spot de la cuenta (8 vCPU) no permite sustituir las 3 instancias a la vez | Sustituir los workers de uno en uno. Para el control-plane, `destroy` + `apply` (ver [Comandos útiles](#comandos-útiles)) |
-| 2 | Con 2 workers y 3 réplicas, MariaDB coloca 2 pods en el mismo worker. ⚠️ La caída de un worker entero no se ha probado (sí la de un pod, validada el 2026-12-05) | Un tercer worker y `affinity.antiAffinityEnabled: true` en `k8s/mariadb/custom-values.yaml` |
+| 2 | Con 2 workers y 3 réplicas, MariaDB coloca 2 pods en el mismo worker. Si AWS termina un worker Spot, la recuperación es manual (validada el 2026-12-06: [`docs/recuperacion-caida-worker.md`](docs/recuperacion-caida-worker.md)). Kubernetes no reparte solo los pods que ya funcionan | Un tercer worker y `affinity.antiAffinityEnabled: true` en `k8s/mariadb/custom-values.yaml`. Más réplicas del operador y del controlador del EBS CSI, para que no caigan con un worker |
 | 2 | El bootstrap usa `set -euo pipefail` y no reintenta `aws s3 cp` | Añadir reintentos en `bootstrap.sh.tpl` |
 | 2 | `most_recent = true` en la AMI no es reproducible entre despliegues | Fijar la AMI o su patrón completo |
 | 2 | Reglas CP↔CP (etcd, kubelet, VXLAN, BGP) pensadas para HA, innecesarias con un solo control-plane | Mantener solo las necesarias o activar HA |

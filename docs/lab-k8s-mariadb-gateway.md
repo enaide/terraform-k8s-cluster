@@ -4,8 +4,8 @@
 |---|---|
 | Clúster | `dev-k8s` (kubeadm sobre EC2) · `eu-south-2a` · 1 control plane + 2 workers `c7i-flex.large` |
 | Stack | Gateway API (canal Standard) con NGINX Gateway Fabric · MariaDB LTS con mariadb-operator · phpMyAdmin · AWS EBS CSI driver. Versiones: [README, Versiones y compatibilidad](../README.md#versiones-y-compatibilidad) y la cabecera de cada archivo de `k8s/` |
-| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo) |
-| ⚠️ Sin probar | La caída de un worker entero. El certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5): probado solo en local el 2026-12-06 ([certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
+| Validado | Pasos 1-3: el 2026-12-04 y repetidos el 2026-12-05 (Kubernetes `v1.36.7`, Calico `v3.33.1`, kernel 6.12). Pasos 4-8: el 2026-12-05 en un clúster vivo, con dos instalaciones completas (*failover*, recuperación automática de réplicas, *switchover*, login de phpMyAdmin por `curl` y en el navegador, y `scripts/destroy.sh` completo). Caída real de un worker Spot y su recuperación: el 2026-12-06 ([recuperacion-caida-worker.md](recuperacion-caida-worker.md)) |
+| ⚠️ Sin probar | El reparto automático de MariaDB entre workers (`topologySpreadConstraints`, añadido el 2026-12-06 y aún sin aplicar en un clúster). El certificado firmado por la CA local (pasos 4.3, 7.3 y 7.5): probado solo en local el 2026-12-06 ([certificados-https.md](certificados-https.md#4-qué-se-ha-validado-y-qué-no)) |
 | Requisito | [Inicio rápido del README](../README.md#inicio-rápido), pasos 1-3 (repositorio, credenciales y `terraform.tfvars`), y `terraform init`. El clúster se crea en el paso 1 de esta guía. Para el HTTPS sin aviso: la CA local creada e instalada una vez ([certificados-https.md](certificados-https.md), 3.1-3.2) |
 
 > **Regla de oro:** los discos de MariaDB los crea Kubernetes, **no Terraform**, y `terraform destroy` **no los borra**. Al terminar, **siempre** ejecuta `scripts/destroy.sh` (paso 8). Hace en orden `scripts/k8s-teardown.sh` → `terraform destroy` → `scripts/k8s-teardown.sh --sweep-only`, y se para si un paso falla.
@@ -495,6 +495,7 @@ Archivos: `k8s/mariadb-operator/custom-values.yaml` (el operador) y `k8s/mariadb
 | `mariadb.rootPasswordSecretKeyRef` | `generate: true` | Secret `mariadb-root`, clave `password`, `generate: true` | El operador genera la contraseña de root |
 | `mariadb.database` / `username` / `passwordSecretKeyRef` | — | Base de datos `lab`, usuario `lab`, Secret `mariadb-lab` (`generate: true`) | Usuario con permisos **solo** sobre `lab`. Es el que entra por phpMyAdmin: root nunca entra por la web |
 | `mariadb.storage` | `1Gi` | `1Gi` en `gp3` | Mínimo de gp3: menos coste |
+| `mariadb.topologySpreadConstraints` | — | `maxSkew: 1` por nodo, `ScheduleAnyway` | Reparte los 3 pods entre los workers (2 + 1). Es una preferencia: con un solo worker vivo, arrancan todos en él. Solo actúa al crear un pod (⚠️ sin probar en un clúster) |
 | `mariadb.resources` | — | 250m/256Mi → 500m/512Mi | Acotado y conocido |
 
 **Contraseñas:** no van en ningún archivo. El operador las genera y las guarda en los Secrets `mariadb-root` y `mariadb-lab` (clave `password`).
@@ -544,7 +545,7 @@ kubectl -n lab get sts,pods,pvc,svc -o wide
 | `statefulset.apps/mariadb 3/3` · pods `mariadb-0`, `mariadb-1`, `mariadb-2` `Running` con `2/2` contenedores | Nombres estables y ordenados (StatefulSet). Cada pod lleva MariaDB y un *agent* del operador |
 | PVC `storage-mariadb-0/1/2` `Bound`, `1Gi`, `gp3` | Un disco por réplica (`volumeClaimTemplates`) |
 | Services `mariadb-primary` y `mariadb-secondary`, más `mariadb` y `mariadb-internal` (del operador) | `-primary` apunta solo al primario (escrituras); `-secondary`, a las réplicas (lecturas) |
-| Con 2 workers, uno aloja 2 de los 3 pods | La anti-afinidad estricta del operador (`affinity.antiAffinityEnabled`) es opcional y no se activa: con ella, el tercer pod se quedaría `Pending`. ⚠️ Sin probar: si cae el worker con 2 pods, en el otro queda 1. Si es el primario, sigue atendiendo; si es una réplica, el operador debería promoverla |
+| Con 2 workers, uno aloja 2 de los 3 pods | Lo pide `topologySpreadConstraints`. La anti-afinidad estricta del operador (`affinity.antiAffinityEnabled`) no se activa: con ella, el tercer pod se quedaría `Pending`. Si cae un worker entero: [recuperacion-caida-worker.md](recuperacion-caida-worker.md) (validado el 2026-12-06) |
 
 Además, el operador crea por su cuenta (validado el 2026-12-05):
 
@@ -817,6 +818,7 @@ kubectl config use-context minikube
 | `kubectl -n lab get mariadb` se queda en `READY False` | El operador sigue configurando la replicación, o hay un error | Espera unos minutos; `kubectl -n lab describe mariadb mariadb` y `kubectl -n mariadb-operator logs deploy/mariadb-operator` |
 | Tras un *failover*, una réplica `1/2` que se reinicia; en su log, `Got fatal error 1236` o `error code: 1950` | La réplica no puede seguir el binlog del nuevo primario | Es lo que arregla la recuperación automática (5, `replica.recovery`). Con 1236 empieza enseguida; con otros errores, a los 5 min (`errorDurationThreshold`). Mira `kubectl -n lab get mariadb -w` (`Recovering replicas`) y `kubectl -n lab get jobs` |
 | `helm upgrade … mariadb-cluster` con un error del *webhook* (`failed calling webhook`) | El operador todavía no estaba listo | Espera a que los 3 pods de 5.1 estén `Running` y repite 5.2 |
+| AWS terminó un worker Spot: nodo `NotReady`, pods de MariaDB en `Terminating` que no desaparecen, `dial tcp <IP>:10250: … no route to host` | AWS recuperó la instancia por falta de capacidad Spot. Kubernetes no mueve los pods de un StatefulSet mientras el nodo exista | [recuperacion-caida-worker.md](recuperacion-caida-worker.md): borrar el nodo, `terraform apply` y repartir la carga (validado el 2026-12-06, sin pérdida de datos) |
 | Pods de MariaDB en `Pending` por `Insufficient memory` | Workers de 2 GB | `worker_instance_type = "c7i-flex.large"` (paso 1) |
 | `Access denied for user` en phpMyAdmin | Contraseña mal copiada, o usuario `root` (no se usa en la web) | Usuario `lab` y la contraseña de 7.4 |
 | phpMyAdmin: `mysqli::real_connect(): (HY000/2002)` | MariaDB no está lista o el Service `mariadb-primary` no tiene primario | `kubectl -n lab get mariadb` debe estar `True`; `kubectl -n lab get endpoints mariadb-primary` |
@@ -840,6 +842,7 @@ kubectl config use-context minikube
 | `k8s/nginx-gateway-fabric/custom-values.yaml` | NGINX Gateway Fabric: NodePort 30080/30443 → listeners 80/443 |
 | `k8s/nginx-gateway-fabric/gateway.yaml` | Gateway `lab-gateway`: listeners HTTP 80 y HTTPS 443 (Secret `lab-gateway-tls`), solo rutas del namespace `lab` |
 | `docs/certificados-https.md` | CA local del HTTPS: por qué, seguridad, crear, instalar, renovar y quitar. Diseño de la opción con cert-manager |
+| `docs/recuperacion-caida-worker.md` | Qué hacer si AWS termina un worker Spot: pasos y salidas del incidente real del 2026-12-06 |
 | `k8s/mariadb-operator/custom-values.yaml` | mariadb-operator: operador, webhook y cert-controller (CRD en su propio chart) |
 | `k8s/mariadb/custom-values.yaml` | MariaDB (chart `mariadb-cluster`): 3 réplicas, replicación con failover automático y recuperación de réplicas (copia física en un PVC gp3 de 2 GiB), gp3 1 GiB, usuario `lab` |
 | `k8s/phpmyadmin/phpmyadmin.yaml` | phpMyAdmin: Deployment + Service hacia `mariadb-primary` |
