@@ -5,6 +5,10 @@
 RUNBOOK-k8s-lab.md
 # Apuntes personales de estudio (solo en local)
 docs/guia-flujo-git-pr-roles.md
+# Claves privadas (la de la CA local vive fuera del repo: docs/certificados-https.md)
+*.key
+*-key.pem
+
 # Planes de Terraform guardados (pueden contener valores sensibles)
 tfplan
 *.tfplan

@@ -19,7 +19,8 @@
 #    (nginx.service.nodePorts, listenerPort). Si cambias uno, cambia el otro.
 # ⚠️ El listener https necesita el Secret TLS "lab-gateway-tls" en este
 #    namespace. No está en el repositorio (contiene una clave privada): se crea
-#    con openssl + kubectl en el paso 4 de la guía. Sin él, el listener https
+#    con openssl + kubectl en el paso 4.3 de la guía, firmado por la CA local
+#    (docs/certificados-https.md). Sin él, el listener https
 #    queda sin programar y el 443 no responde.
 # ─────────────────────────────────────────────────────────────────────────────
 apiVersion: gateway.networking.k8s.io/v1
