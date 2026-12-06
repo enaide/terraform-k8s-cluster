@@ -211,7 +211,7 @@ rm -rf "$HOME/.local/share/lab-k8s-ca"
 
 ## 4. Qué se ha validado y qué no
 
-Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). Las de la primera tabla se hicieron con `HOME` y perfiles temporales; las de la segunda, siguiendo 3.1-3.3 en el equipo real.
+Pruebas del 2026-12-06 en Fedora 44 (OpenSSL 3.5.9, Chrome 158, Firefox 161). Las de la primera tabla se hicieron con `HOME` y perfiles temporales, salvo las tres últimas, hechas en un clúster vivo; las de la segunda, siguiendo 3.1-3.3 en el equipo real.
 
 | Prueba | Resultado |
 |---|---|
